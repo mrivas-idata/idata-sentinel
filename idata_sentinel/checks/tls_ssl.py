@@ -17,6 +17,7 @@ from cryptography.hazmat.backends import default_backend
 from cryptography.x509.oid import NameOID
 
 from idata_sentinel.core.check_base import BaseCheck, CheckResult
+from idata_sentinel.core.net_guard import guarded_create_connection
 from idata_sentinel.modules.vuln_identification.context import ScanContext
 
 _WEAK_CIPHER_MARKERS = ("RC4", "3DES", "EXPORT", "NULL", "DES-CBC", "MD5")
@@ -44,7 +45,7 @@ def _collect_tls_sync(host: str, port: int = 443) -> TlsCollection:
 
     verified_ctx = ssl.create_default_context()
     try:
-        with socket.create_connection((host, port), timeout=_HANDSHAKE_TIMEOUT) as sock:
+        with guarded_create_connection(host, port, _HANDSHAKE_TIMEOUT) as sock:
             with verified_ctx.wrap_socket(sock, server_hostname=host) as ssock:
                 result.protocol = ssock.version()
                 cipher = ssock.cipher()
@@ -59,7 +60,7 @@ def _collect_tls_sync(host: str, port: int = 443) -> TlsCollection:
         result.hostname_matches = True
         try:
             insecure_ctx = ssl._create_unverified_context()  # noqa: SLF001 — solo para leer el cert, no para "aceptar" tráfico
-            with socket.create_connection((host, port), timeout=_HANDSHAKE_TIMEOUT) as sock:
+            with guarded_create_connection(host, port, _HANDSHAKE_TIMEOUT) as sock:
                 with insecure_ctx.wrap_socket(sock, server_hostname=host) as ssock:
                     result.protocol = ssock.version()
                     cipher = ssock.cipher()
@@ -83,7 +84,7 @@ def _collect_tls_sync(host: str, port: int = 443) -> TlsCollection:
             legacy_ctx.verify_mode = ssl.CERT_NONE
             legacy_ctx.minimum_version = legacy_version
             legacy_ctx.maximum_version = legacy_version
-            with socket.create_connection((host, port), timeout=_HANDSHAKE_TIMEOUT) as sock:
+            with guarded_create_connection(host, port, _HANDSHAKE_TIMEOUT) as sock:
                 with legacy_ctx.wrap_socket(sock, server_hostname=host):
                     result.supports_legacy_protocol = True
                     break

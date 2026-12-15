@@ -9,7 +9,6 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 from fastapi.testclient import TestClient  # noqa: E402
 
 from idata_sentinel.interfaces.webapp import (  # noqa: E402
-    TOKEN_COOKIE,
     _grade_of,
     _group_by_module,
     _resolve_modules,
@@ -19,6 +18,7 @@ from idata_sentinel.interfaces.webapp import (  # noqa: E402
 )
 from idata_sentinel.reporting.charts import severity_segments, sparkline  # noqa: E402
 from idata_sentinel.storage.db import ScanStore  # noqa: E402
+from tests.auth_helpers import owner_client  # noqa: E402
 
 TARGET = "https://cliente.test"
 
@@ -39,7 +39,7 @@ def store(tmp_path) -> ScanStore:
 
 @pytest.fixture
 def client(store) -> TestClient:
-    return TestClient(create_app(store=store, token=""))
+    return owner_client(store)
 
 
 def _seed(store: ScanStore, *, scores=(70, 55)) -> None:
@@ -168,7 +168,7 @@ def test_flat_series_does_not_divide_by_zero():
 def test_dashboard_empty_state(client):
     response = client.get("/")
     assert response.status_code == 200
-    assert "Todavía no hay escaneos registrados" in response.text
+    assert "Todavía no hay análisis registrados" in response.text
 
 
 def test_dashboard_shows_targets_and_kpis(client, store):
@@ -177,7 +177,7 @@ def test_dashboard_shows_targets_and_kpis(client, store):
 
     assert response.status_code == 200
     assert TARGET in response.text
-    assert "Score promedio" in response.text
+    assert "Puntuación promedio" in response.text
     assert "<polyline" in response.text  # sparkline de tendencia
 
 
@@ -187,9 +187,9 @@ def test_result_page_renders_every_visual_block(client, store):
 
     assert response.status_code == 200
     for fragment in (
-        'class="hero-value"', 'class="meter-fill"', 'class="sev-seg"',
+        'class="hero-value"', 'class="sev-rows"', 'class="sev-fill"',
         "Mapa de superficie de ataque", "dev.cliente.test",
-        "Cumplimiento Ley 21.719", "Hallazgos priorizados", "Tendencia del score",
+        "Cumplimiento Ley 21.719", "Hallazgos priorizados", "Historial de la puntuación",
     ):
         assert fragment in response.text, fragment
 
@@ -223,13 +223,13 @@ def test_new_scan_form_renders(client):
 
 
 def test_scan_form_rejects_url_without_scheme(client):
-    response = client.post("/escanear", data={"target": "ejemplo.cl", "mode": "passive"})
+    response = client.post("/escanear", data={"target": "ejemplo.cl", "mode": "passive", "csrf_token": _csrf(client)})
     assert response.status_code == 400
     assert "esquema" in response.text
 
 
 def test_audit_scan_without_authorization_is_refused(client):
-    response = client.post("/escanear", data={"target": TARGET, "mode": "audit"})
+    response = client.post("/escanear", data={"target": TARGET, "mode": "audit", "csrf_token": _csrf(client)})
     assert response.status_code == 400
     assert "autorización escrita" in response.text
 
@@ -242,7 +242,8 @@ def test_unknown_job_returns_404(client):
 
 
 def test_health_endpoint(client):
-    assert client.get("/api/salud").json() == {"status": "ok", "auth": False}
+    # Sin autenticación (healthcheck) y sin revelar configuración.
+    assert TestClient(client.app).get("/api/salud").json() == {"status": "ok"}
 
 
 def test_modules_endpoint_serialises_the_help_catalog(client):
@@ -268,32 +269,184 @@ def test_target_api_404_for_unknown_target(client):
 # -- control de acceso -----------------------------------------------------
 
 
-def test_open_instance_warns_on_screen(client):
-    assert "Sin control de acceso" in client.get("/").text
+def test_there_is_no_open_mode_even_with_an_empty_token(store):
+    """El antiguo modo "sin token = app abierta" ya no existe."""
+    anonymous = TestClient(create_app(store=store, token=""), follow_redirects=False)
+    assert anonymous.get("/").status_code == 307
+    assert anonymous.get("/").headers["location"] == "/ingresar"
+    assert anonymous.get("/api/objetivo", params={"target": TARGET}).status_code == 401
 
 
-def test_token_protects_every_page(store):
-    protected = TestClient(create_app(store=store, token="s3creto"), follow_redirects=False)
-    assert protected.get("/").status_code == 307
-    assert protected.get("/api/objetivo", params={"target": TARGET}).status_code == 307
+def test_legacy_access_page_redirects_to_login(store):
+    anonymous = TestClient(create_app(store=store), follow_redirects=False)
+    assert anonymous.get("/acceso").headers["location"] == "/ingresar"
 
 
-def test_wrong_token_is_rejected(store):
-    protected = TestClient(create_app(store=store, token="s3creto"))
-    assert protected.post("/acceso", data={"token": "otro"}).status_code == 401
+def test_logged_in_page_shows_account_menu_not_open_warning(client):
+    page = client.get("/").text
+    assert "Sin control de acceso" not in page
+    assert 'action="/salir"' in page and "admin@prueba.test" in page
 
 
-def test_correct_token_grants_access(store):
-    protected = TestClient(create_app(store=store, token="s3creto"), follow_redirects=False)
-    response = protected.post("/acceso", data={"token": "s3creto"})
+# -- eliminar objetivos del panel (archivar sin borrar historial) ------------
+
+OTHER = "https://otro.test"
+
+
+def _csrf(client) -> str:
+    import re
+    return re.search(r'name="csrf_token" value="([^"]+)"', client.get("/").text).group(1)
+
+
+def _scan_rows(store) -> list[tuple]:
+    import sqlite3
+    with sqlite3.connect(store.path) as conn:
+        return conn.execute("SELECT id, target, score, is_baseline, findings, artifacts FROM scans ORDER BY id").fetchall()
+
+
+def _seed_two(store):
+    _seed(store)
+    store.record_scan(target=OTHER, mode="passive", score=90, grade="A",
+                      findings=[_finding("hsts_missing", severity="low")])
+
+
+def test_archive_hides_target_but_keeps_every_scan(client, store):
+    _seed_two(store)
+    before = _scan_rows(store)
+    nav = TestClient(client.app, follow_redirects=False, cookies=client.cookies)
+
+    response = nav.post("/objetivo/eliminar", data={"target": TARGET, "csrf_token": _csrf(client)})
 
     assert response.status_code == 303
-    assert response.cookies[TOKEN_COOKIE] == "s3creto"
-    protected.cookies.set(TOKEN_COOKIE, "s3creto")
-    assert protected.get("/").status_code == 200
+    assert "aviso=eliminado" in response.headers["location"]
+    assert store.is_archived(TARGET)
+    assert _scan_rows(store) == before                       # historial, hallazgos y línea base intactos
+    assert store.baseline(TARGET) is not None
+    assert len(store.history(TARGET)) == 2
+    assert store.targets() == sorted([TARGET, OTHER])          # la CLI sigue viendo todo
+    assert store.active_targets() == [OTHER]
+
+    page = client.get("/").text
+    assert 'href="/objetivo?target=https%3A//cliente.test"' not in page.split('id="eliminados"')[0]
+    assert "Objetivos eliminados (1)" in page
+    assert "otro.test" in page
 
 
-def test_protected_instance_hides_the_open_warning(store):
-    protected = TestClient(create_app(store=store, token="s3creto"))
-    protected.cookies.set(TOKEN_COOKIE, "s3creto")
-    assert "Sin control de acceso" not in protected.get("/").text
+def test_archived_target_report_stays_readable_and_restorable(client, store):
+    _seed_two(store)
+    store.archive_target(TARGET)
+
+    page = client.get("/objetivo", params={"target": TARGET})
+    assert page.status_code == 200
+    assert "Este objetivo está eliminado del panel" in page.text
+    assert client.get("/api/objetivo", params={"target": TARGET}).status_code == 200
+
+    nav = TestClient(client.app, follow_redirects=False, cookies=client.cookies)
+    response = nav.post("/objetivo/restaurar", data={"target": TARGET, "csrf_token": _csrf(client)})
+    assert response.status_code == 303 and "aviso=restaurado" in response.headers["location"]
+    assert not store.is_archived(TARGET)
+    assert store.active_targets() == sorted([TARGET, OTHER])
+
+
+def test_archive_requires_csrf_token_and_same_origin(client, store):
+    _seed_two(store)
+    nav = TestClient(client.app, follow_redirects=False, cookies=client.cookies)
+
+    missing = nav.post("/objetivo/eliminar", data={"target": TARGET})
+    forged = nav.post("/objetivo/eliminar", data={"target": TARGET, "csrf_token": "falso"})
+    cross = nav.post("/objetivo/eliminar", data={"target": TARGET, "csrf_token": _csrf(client)},
+                     headers={"Origin": "https://atacante.example"})
+
+    for response in (missing, forged, cross):
+        assert response.status_code == 303
+        assert "aviso=error-seguridad" in response.headers["location"]
+    assert not store.is_archived(TARGET)
+
+
+def test_archive_requires_authentication_in_the_backend(store):
+    _seed(store)
+    protected = TestClient(create_app(store=store), follow_redirects=False)
+    response = protected.post("/objetivo/eliminar", data={"target": TARGET, "csrf_token": "x"})
+    assert response.status_code == 307 and response.headers["location"] == "/ingresar"
+    assert protected.post("/objetivo/restaurar", data={"target": TARGET}).status_code == 307
+    assert not store.is_archived(TARGET)
+
+
+def test_archive_refuses_target_with_active_monitor(client, store):
+    _seed(store)
+    store.add_monitor(target=TARGET, schedule="weekly")
+    nav = TestClient(client.app, follow_redirects=False, cookies=client.cookies)
+
+    response = nav.post("/objetivo/eliminar", data={"target": TARGET, "csrf_token": _csrf(client)})
+
+    assert "aviso=monitor-activo" in response.headers["location"]
+    assert not store.is_archived(TARGET)
+    assert "idata-sentinel monitor remove" in client.get(response.headers["location"]).text
+
+
+def test_archive_unknown_target_changes_nothing(client, store):
+    _seed(store)
+    nav = TestClient(client.app, follow_redirects=False, cookies=client.cookies)
+    response = nav.post("/objetivo/eliminar", data={"target": "https://nunca.test", "csrf_token": _csrf(client)})
+    assert "aviso=no-encontrado" in response.headers["location"]
+    assert store.archived_targets() == []
+
+
+def test_archive_is_idempotent(store):
+    _seed(store)
+    assert store.archive_target(TARGET) is True
+    assert store.archive_target(TARGET) is False
+    assert len(store.archived_targets()) == 1
+
+
+def test_notice_only_names_targets_confirmed_by_the_database(client, store):
+    _seed(store)
+    page = client.get("/", params={"aviso": "eliminado", "objetivo": "<script>alert(1)</script>"}).text
+    assert "Objetivo eliminado del panel" not in page
+    assert "<script>alert(1)</script>" not in page
+
+
+def test_delete_button_and_confirmation_are_rendered_escaped(client, store):
+    evil = 'https://x.test/"><img src=x onerror=alert(1)>'
+    store.record_scan(target=evil, mode="passive", score=80, grade="B", findings=[])
+
+    dashboard = client.get("/").text
+    assert "data-delete-target" in dashboard and "¿Eliminar este objetivo?" in dashboard
+    assert "<img src=x onerror=alert(1)>" not in dashboard
+
+    confirm = client.get("/objetivo/eliminar", params={"target": evil})
+    assert confirm.status_code == 200
+    assert "<img src=x onerror=alert(1)>" not in confirm.text
+    assert client.get("/objetivo/eliminar", params={"target": "https://nunca.test"}).status_code == 404
+
+
+def test_new_saved_scan_of_archived_target_shows_it_again(store):
+    import asyncio
+
+    from idata_sentinel.interfaces.webapp import ScanJob, _run_job
+
+    _seed(store)
+    store.archive_target(TARGET)
+
+    class _FakeEngine:
+        def __init__(self, **_):
+            pass
+
+        def register_module(self, _):
+            pass
+
+        async def scan(self, request):
+            return {"target": request.target, "mode": "passive", "modules": {}, "artifacts": {}}
+
+    import idata_sentinel.interfaces.webapp as webapp
+    original = webapp.Engine
+    webapp.Engine = _FakeEngine
+    try:
+        job = ScanJob(id="j1", target=TARGET, mode="passive", modules="all", rate_limit=0)
+        asyncio.run(_run_job(store, job, authorization=None, record=True))
+    finally:
+        webapp.Engine = original
+
+    assert job.status == "done"
+    assert not store.is_archived(TARGET)
+    assert len(store.history(TARGET)) == 3

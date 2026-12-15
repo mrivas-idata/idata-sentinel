@@ -1,0 +1,232 @@
+{% import "components.html.jinja2" as ui %}
+{% autoescape true %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Informe {{ "detallado" if report_kind == "detallado" else "ejecutivo" }} — {{ host }} — IDATA Sentinel</title>
+<style>{{ report_css() }}</style>
+{% if not for_pdf %}<script src="/static/app.js?v={{ asset_v }}" defer></script>{% endif %}
+</head>
+<body class="report">
+{% set p = personal %}
+{% set GRADE_MEANING = {
+  "A": "Configuración sólida: no se observaron problemas graves en lo analizado.",
+  "B": "Buena base de seguridad, con mejoras puntuales recomendadas.",
+  "C": "Protección intermedia: existen problemas relevantes que conviene corregir.",
+  "D": "Protección débil: hay varios problemas importantes por resolver.",
+  "F": "Protección insuficiente: hay problemas graves que requieren atención prioritaria."} %}
+
+{% if not for_pdf %}
+<nav class="report-toolbar" aria-label="Opciones del informe">
+  <a class="rbtn ghost" href="/objetivo?target={{ target | urlencode }}&version={{ record.id }}">← Volver al análisis</a>
+  <span class="rgroup" role="group" aria-label="Tipo de informe">
+    <a class="rbtn {{ 'on' if report_kind == 'ejecutivo' }}" href="?target={{ target | urlencode }}&version={{ record.id }}&tipo=ejecutivo{{ '&historial=1' if include_history }}" {% if report_kind == 'ejecutivo' %}aria-current="page"{% endif %}>Ejecutivo</a>
+    <a class="rbtn {{ 'on' if report_kind == 'detallado' }}" href="?target={{ target | urlencode }}&version={{ record.id }}&tipo=detallado{{ '&historial=1' if include_history }}" {% if report_kind == 'detallado' %}aria-current="page"{% endif %}>Detallado</a>
+  </span>
+  {% if previous_version %}
+    <a class="rbtn ghost" href="?target={{ target | urlencode }}&version={{ record.id }}&tipo={{ report_kind }}{{ '' if include_history else '&historial=1' }}">
+      {{ "Quitar comparación histórica" if include_history else "Incluir comparación histórica" }}</a>
+  {% endif %}
+  <span class="grow"></span>
+  <button type="button" class="rbtn primary" data-print>Imprimir / Guardar PDF</button>
+  {% if pdf_available %}<a class="rbtn" href="/objetivo/informe.pdf?target={{ target | urlencode }}&version={{ record.id }}&tipo={{ report_kind }}{{ '&historial=1' if include_history }}">Descargar PDF</a>{% endif %}
+  <p class="toolbar-hint">Para guardar como PDF, elige «Guardar como PDF» como impresora en el diálogo del navegador.</p>
+</nav>
+{% endif %}
+
+<main class="sheet">
+  <header class="cover">
+    <div class="cover-brand">
+      {% if branding and branding.logo_data_uri %}<img src="{{ branding.logo_data_uri }}" alt="{{ branding.company_name or 'IDATA' }}">{% endif %}
+      <div><div class="brand-word">IDATA <b>SENTINEL</b></div><div class="brand-tag">Diagnóstico de seguridad y datos personales</div></div>
+    </div>
+    <div class="cover-kind">Informe {{ "detallado" if report_kind == "detallado" else "ejecutivo" }}</div>
+    <h1>{{ host }}</h1>
+    {% if show_full_url %}<div class="cover-url">{{ target }}</div>{% endif %}
+    <dl class="cover-meta">
+      <div><dt>Fecha y hora del análisis</dt><dd>{{ scanned_human }}</dd></div>
+      <div><dt>Tipo de análisis</dt><dd>{{ mode_label }}</dd></div>
+      <div><dt>Versión</dt><dd>{{ version_number }} de {{ versions | length }} · ref. n.º {{ record.id }}</dd></div>
+      <div><dt>Informe generado</dt><dd>{{ generated_human }}</dd></div>
+    </dl>
+  </header>
+
+  {% if coverage_notice %}
+  <div class="note warn"><strong>{{ coverage_notice.title }}</strong> {{ coverage_notice.finding }}</div>
+  {% endif %}
+
+  {# 1. Puntuación y resumen #}
+  <section class="block">
+    <h2><span class="num">1</span> Resumen ejecutivo</h2>
+    <div class="scores">
+      <div class="score technical">
+        <div class="score-label">Evaluación técnica</div>
+        <div class="score-value">{{ p.technical }}<small>/100</small></div>
+        <div class="score-grade" data-sev="{{ {'A':'good','B':'good','C':'medium','D':'high','F':'critical'}[p.technical_grade] }}">Nota {{ p.technical_grade }}</div>
+        <p>{{ GRADE_MEANING[p.technical_grade] }}</p>
+      </div>
+      <div class="score personal">
+        <div class="score-label">Evaluación personalizada</div>
+        <div class="score-value">{% if p.score is not none %}{{ p.score }}<small>/100</small>{% else %}—{% endif %}</div>
+        {% if p.grade %}<div class="score-grade">Nota {{ p.grade }}</div>{% endif %}
+        <p>{% if p.all_default %}Coincide con la técnica: todas las prioridades están en «Media».{% else %}Pondera cada aspecto según las prioridades registradas (sección {{ 7 if comparison else 6 }}). No modifica la severidad de los hallazgos.{% endif %}</p>
+      </div>
+    </div>
+    <p class="lead">
+      {% if total_findings %}
+        Se detectaron <strong>{{ total_findings }} hallazgo(s)</strong> que requieren revisión
+        ({% for k in ui.SEV_KEYS if severity_counts.get(k) %}{{ severity_counts[k] }} {{ ui.SEV_LABEL[k] | lower }}{% if not loop.last %}, {% endif %}{% endfor %}).
+        {% if worst_severity %}El más grave es de severidad <strong>{{ ui.SEV_LABEL[worst_severity] | lower }}</strong>.{% endif %}
+      {% else %}
+        El análisis no detectó hallazgos que requieran acción. Esto no garantiza que el sitio esté libre de vulnerabilidades.
+      {% endif %}
+    </p>
+    {% set areas = module_summaries | selectattr("finding_count") | list %}
+    {% if areas %}<p>Áreas con hallazgos: {% for m in areas %}{{ m.label | lower }} ({{ m.finding_count }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+    <p class="small muted">La puntuación técnica parte de 100 y resta según la severidad y la probabilidad de cada hallazgo. Escala: A ≥ 90 · B ≥ 80 · C ≥ 70 · D ≥ 60 · F &lt; 60. No constituye una garantía de seguridad ni una certificación de cumplimiento legal.</p>
+  </section>
+
+  {# 2. Indicadores y gráficos #}
+  <section class="block avoid-break">
+    <h2><span class="num">2</span> Indicadores principales</h2>
+    <div class="charts">
+      <figure class="chart">
+        <figcaption><b>Hallazgos por severidad</b><span>Proporción de problemas según su gravedad técnica.</span></figcaption>
+        {% if donut %}{{ ui.donut(donut, total_findings, "Distribución de hallazgos por severidad") }}{% else %}<p class="muted">Sin hallazgos.</p>{% endif %}
+      </figure>
+      <figure class="chart">
+        <figcaption><b>Puntos perdidos por aspecto</b><span>Cuánto resta cada aspecto en la evaluación técnica.</span></figcaption>
+        {% if explained.aspect_bars %}
+          {% for a in explained.aspect_bars[:6] %}{{ ui.hbar(a.label, a.points, "serious", " pts", explained.aspect_bars[0].points, a.findings ~ " hallazgo(s)") }}{% endfor %}
+        {% else %}<p class="muted">Ningún aspecto resta puntos.</p>{% endif %}
+      </figure>
+    </div>
+    <table class="kv-table">
+      <thead><tr><th>Área evaluada</th><th class="num">Puntuación</th><th class="num">Hallazgos</th></tr></thead>
+      <tbody>
+      {% for m in module_summaries %}
+        <tr><td>{{ m.label }}</td><td class="num">{{ m.score ~ "/100" if m.evaluated else "No evaluado" }}</td><td class="num">{{ m.finding_count if m.evaluated else "—" }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  {# 3. Qué corregir primero #}
+  {% if explained.fix_first %}
+  <section class="block avoid-break">
+    <h2><span class="num">3</span> Prioridades de corrección</h2>
+    <table class="fix-table">
+      <thead><tr><th>#</th><th>Problema</th><th>Severidad</th><th class="num">Nota estimada al corregir</th></tr></thead>
+      <tbody>
+      {% for f in explained.fix_first %}
+        <tr><td>{{ loop.index }}</td><td>{{ f.title }}{% if f.count > 1 %} (×{{ f.count }}){% endif %}<div class="muted small">{{ f.aspect }}</div></td>
+          <td>{{ ui.sev_badge(f.severity) }}</td><td class="num">{{ f.after }}{% if f.gain > 0 %} <span class="gain">(+{{ f.gain }})</span>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="small muted">Estimación con la misma fórmula técnica, sin considerar hallazgos nuevos que pudieran aparecer.</p>
+  </section>
+  {% endif %}
+
+  {# 4. Hallazgos #}
+  <section class="block">
+    <h2><span class="num">4</span> Hallazgos por severidad</h2>
+    {% if not finding_groups %}<p>No se registraron problemas ni advertencias.</p>{% endif %}
+    {% for sev in ui.SEV_KEYS %}
+      {% set in_sev = finding_groups | selectattr("severity", "equalto", sev) | list %}
+      {% if in_sev %}
+        <h3 class="sev-head" data-sev="{{ sev }}">{{ ui.SEV_PLURAL[sev] }} <span>({{ in_sev | length }})</span></h3>
+        {% if report_kind == "ejecutivo" and sev in ["low", "info"] %}
+          <ul class="compact-list">{% for g in in_sev %}<li>{{ g.title }}{% if g.count > 1 %} (×{{ g.count }}){% endif %} <span class="muted">— {{ g.aspect_label }}</span></li>{% endfor %}</ul>
+          <p class="small muted">El detalle de estos hallazgos está en el informe detallado.</p>
+        {% else %}
+          {% for g in in_sev %}{% set f0 = g["items"][0] %}
+          <article class="finding-card avoid-break">
+            <header>{{ ui.sev_badge(g.severity) }}<h4>{{ g.title }}{% if g.count > 1 %} <span class="muted">(×{{ g.count }})</span>{% endif %}</h4></header>
+            <div class="finding-tags"><span>{{ ui.category(g.category) }}</span><span>{{ g.aspect_label }}</span><span>Prioridad: {{ g.priority_label }}</span></div>
+            {% if g.count == 1 %}<p><b>Qué se detectó.</b> {{ f0.finding }}</p>{% endif %}
+            <p><b>Impacto.</b> {{ g.shared_impact or f0.business_impact }}</p>
+            <p class="fix"><b>Recomendación.</b> {{ g.shared_recommendation or f0.recommendation }}</p>
+            {% if report_kind == "detallado" %}
+              {% for f in g["items"] %}
+                {% if g.count > 1 %}<p class="occ"><b>{{ f.title }}.</b> {{ f.finding }}{% if not g.shared_recommendation %} <i>Solución:</i> {{ f.recommendation }}{% endif %}</p>{% endif %}
+                {% if f.evidence %}<pre class="evidence">{{ f.evidence }}</pre>{% endif %}
+              {% endfor %}
+              <p class="small muted">Identificador: {{ g.base_id }}</p>
+            {% endif %}
+          </article>
+          {% endfor %}
+        {% endif %}
+      {% endif %}
+    {% endfor %}
+  </section>
+
+  {# 5. Privacidad #}
+  <section class="block">
+    <h2><span class="num">5</span> Privacidad y Ley 21.719</h2>
+    {% if compliance %}
+      <p>{{ compliance.totals.with_gaps }} principio(s) con brecha · {{ compliance.totals.with_observations }} con observaciones · {{ compliance.totals.clean }} sin hallazgos.</p>
+      <table class="kv-table">
+        <thead><tr><th>Principio</th><th>Estado</th><th class="num">Señales</th></tr></thead>
+        <tbody>{% for pr in compliance.principles %}
+          <tr><td><b>{{ pr.label }}</b><div class="small muted">{{ pr.description }}</div></td>
+            <td>{{ ui.PRINCIPLE_STATUS.get(pr.status, pr.status) }}</td><td class="num">{{ pr.gap_count }}</td></tr>{% endfor %}</tbody>
+      </table>
+      <p class="small muted">{{ compliance.disclaimer }} «Sin hallazgos» significa que el análisis automático no detectó señales asociadas; no equivale a cumplimiento legal.</p>
+    {% else %}
+      <p class="muted">El módulo de datos personales no se ejecutó en este análisis: no hay evaluación de privacidad.</p>
+    {% endif %}
+  </section>
+
+  {# 6. Comparación histórica (opcional) #}
+  {% if comparison %}
+  <section class="block avoid-break">
+    <h2><span class="num">6</span> Comparación con la versión anterior</h2>
+    <table class="kv-table">
+      <thead><tr><th>Indicador</th><th class="num">Versión anterior</th><th class="num">Esta versión</th></tr></thead>
+      <tbody>
+        <tr><td>Fecha</td><td class="num">{{ comparison.older.scanned_at[:10] }}</td><td class="num">{{ comparison.newer.scanned_at[:10] }}</td></tr>
+        <tr><td>Puntuación técnica</td><td class="num">{{ comparison.older.score }}</td><td class="num">{{ comparison.newer.score }} ({{ "+" if comparison.score_delta > 0 else "" }}{{ comparison.score_delta }})</td></tr>
+        <tr><td>Hallazgos</td><td class="num">{{ comparison.older.total }}</td><td class="num">{{ comparison.newer.total }}</td></tr>
+        <tr><td>Hallazgos nuevos</td><td class="num">—</td><td class="num">{{ comparison.new | length }}</td></tr>
+        <tr><td>Hallazgos solucionados</td><td class="num">—</td><td class="num">{{ comparison.resolved | length }}</td></tr>
+        <tr><td>Cambios de severidad</td><td class="num">—</td><td class="num">{{ comparison.worsened | length }} empeoraron · {{ comparison.improved | length }} mejoraron</td></tr>
+      </tbody>
+    </table>
+    {% if not comparison.same_scope %}<p class="small muted">Las dos versiones no se analizaron con el mismo alcance (tipo o módulos): algunas diferencias pueden deberse a eso.</p>{% endif %}
+    {% if evolution and evolution.points | length > 1 %}<figure class="chart"><figcaption><b>Evolución de la puntuación técnica</b><span>Últimas versiones hasta esta.</span></figcaption>{{ ui.evolution(evolution) }}</figure>{% endif %}
+    {% if comparison.new %}<h3>Nuevos</h3><ul class="compact-list">{% for f in comparison.new %}<li>{{ ui.sev_badge(f.severity) }} {{ f.title }}</li>{% endfor %}</ul>{% endif %}
+    {% if comparison.resolved %}<h3>Solucionados</h3><ul class="compact-list">{% for f in comparison.resolved %}<li>{{ ui.sev_badge(f.severity) }} {{ f.title }}</li>{% endfor %}</ul>{% endif %}
+  </section>
+  {% endif %}
+
+  {# 7. Prioridades usadas #}
+  <section class="block avoid-break">
+    <h2><span class="num">{{ 7 if comparison else 6 }}</span> Configuración de prioridades utilizada</h2>
+    <p class="small">{% if priorities_snapshot %}Registrada al guardar este análisis ({{ priorities_snapshot.saved_at[:10] }}).{% else %}Este análisis es anterior al registro de prioridades: se muestra la configuración vigente al generar el informe.{% endif %}</p>
+    <table class="kv-table">
+      <thead><tr><th>Aspecto evaluado</th><th>Prioridad</th><th class="num">Puntos (técnica → personalizada)</th></tr></thead>
+      <tbody>{% for a in p.breakdown if a.evaluated %}
+        <tr><td>{{ a.label }}</td><td>{{ a.level_label }}</td><td class="num">{{ a.technical_points }} → {{ a.custom_points }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </section>
+
+  {# 8. Alcance #}
+  <section class="block avoid-break">
+    <h2><span class="num">{{ 8 if comparison else 7 }}</span> Alcance y limitaciones</h2>
+    <ul>
+      <li>Evaluación técnica del momento en que se ejecutó el análisis ({{ scanned_human }}).</li>
+      <li>Los resultados dependen de la información accesible durante el análisis{{ ": " ~ mode_label | lower if mode_label }}.</li>
+      <li>La ausencia de hallazgos no garantiza que un sitio esté libre de vulnerabilidades.</li>
+      <li>No constituye una certificación legal; las señales de la Ley 21.719 son técnicas.</li>
+      <li>Las auditorías deben realizarse solo sobre activos propios o con autorización expresa del titular (Ley 21.459).</li>
+    </ul>
+  </section>
+
+  <footer class="report-foot">IDATA SENTINEL · {{ branding.company_name if branding and branding.company_name else "IDATA" }} · {{ host }} · versión {{ version_number }} · {{ scanned_human }}</footer>
+</main>
+</body>
+</html>
+{% endautoescape %}

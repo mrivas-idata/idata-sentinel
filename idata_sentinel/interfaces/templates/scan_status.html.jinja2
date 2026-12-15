@@ -1,33 +1,57 @@
 {% extends "base.html.jinja2" %}
-{% block title %}Escaneando {{ job.target }} — IDATA Sentinel{% endblock %}
-{% block head %}<meta http-equiv="refresh" content="3">{% endblock %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}{% autoescape true %}Analizando {{ job.host }} — IDATA Sentinel{% endautoescape %}{% endblock %}
+{% block crumbs %}{% autoescape true %}<li><a href="/">Panel principal</a></li><li>Análisis en curso</li><li aria-current="page">{{ job.host }}</li>{% endautoescape %}{% endblock %}
+{#- Sin JavaScript la página se recarga sola; con JavaScript consulta el estado sin recargar. -#}
+{% block head %}{% if job.status != "error" %}<noscript><meta http-equiv="refresh" content="3"></noscript>{% endif %}{% endblock %}
 
-{% block content %}
-<div class="topbar">
-  <div>
-    <h1 class="page-title">Diagnóstico en curso</h1>
-    <p class="page-sub">{{ job.target }} · modo {{ job.mode }}</p>
+{% block content %}{% autoescape true %}
+{#- Etapas reales que publica _run_job (interfaces/webapp.py), con nombre legible. -#}
+{% set stages = [("Preparando el escaneo…", "Preparación"), ("Ejecutando los módulos de diagnóstico…", "Ejecución de los módulos de diagnóstico"), ("Guardando el resultado…", "Guardado del resultado")] %}
+{% set ns = namespace(current=-1) %}
+{% for raw, label in stages %}{% if raw == job.stage %}{% set ns.current = loop.index0 %}{% endif %}{% endfor %}
+
+
+<section class="panel status-card" data-job-status="{{ job.status }}" data-job-api="/api/escaneo/{{ job.id | urlencode }}">
+  <div class="panel-body" style="padding: 26px 26px 22px;">
+    <div class="eyebrow">{{ "Análisis detenido" if job.status == "error" else "Diagnóstico en curso" }}</div>
+    <h1 class="page-title" style="margin-top: 4px;">{{ job.host }}</h1>
+    <div class="url-line">{{ job.target }}</div>
+    <div class="meta-row">
+      <span>{{ ui.MODE_LABEL.get(job.mode, job.mode) }}</span><span class="sep"></span>
+      <span>Iniciado: {{ job.created_human }}</span><span class="sep"></span>
+      <span>Tiempo transcurrido: <span data-elapsed data-since="{{ job.created_at }}">—</span></span>
+    </div>
   </div>
-</div>
 
-<div class="card">
   {% if job.status == "error" %}
-    <div class="notice notice-warn"><span>⚠</span>
-      <div><strong>El escaneo falló.</strong> {{ job.error }}</div>
+    <div class="panel-body" style="border-top: 1px solid var(--border);">
+      <div class="alert" data-tone="critical" role="alert">{{ ui.icon("alert") }}
+        <div><strong>No se pudo completar el análisis.</strong>
+          <p>Revisa que la dirección sea accesible desde este equipo y vuelve a intentarlo.</p></div></div>
+      <details class="tech">
+        <summary>{{ ui.icon("code", "icon-sm") }} Ver detalles técnicos del error {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+        <div class="tech-body"><pre class="code">{{ job.error }}</pre></div>
+      </details>
     </div>
-    <p style="margin-top:20px;"><a class="btn btn-ghost" href="/nuevo">Volver a intentar</a></p>
+    <div class="panel-foot" style="display:flex; gap: 8px; justify-content: flex-end;">
+      <a class="btn btn-ghost" href="/">Volver al panel</a>
+      <a class="btn" href="/nuevo">Intentar de nuevo</a>
+    </div>
   {% else %}
-    <div style="display:flex; align-items:center; gap:14px;">
-      <div class="spinner" role="status" aria-label="Escaneo en progreso"></div>
-      <div>
-        <div style="font-weight:600;">{{ job.stage }}</div>
-        <div class="stat-foot">
-          El rate limit de {{ job.rate_limit }} s por host mantiene el escaneo dentro de la política
-          de higiene de red, así que un diagnóstico completo tarda varios minutos.
-        </div>
-      </div>
+    <div class="panel-body" style="border-top: 1px solid var(--border);" aria-live="polite">
+      <div class="progress" role="progressbar" aria-label="Análisis en progreso"><div class="progress-bar"></div></div>
+      <ol class="steps" style="margin-top: 16px;" data-steps>
+        {% for raw, label in stages %}
+          <li data-stage="{{ raw }}" data-state="{{ 'done' if loop.index0 < ns.current else ('current' if loop.index0 == ns.current else 'pending') }}">
+            <span>{{ label }}</span></li>
+        {% endfor %}
+      </ol>
+      <p class="small muted" style="margin-top: 12px;">
+        Se espera {{ job.rate_limit }} s entre peticiones para no sobrecargar el sitio, por eso un diagnóstico completo tarda varios minutos.
+        Esta página se actualiza sola; si marcaste «Guardar el resultado», también lo encontrarás en el panel principal.
+      </p>
     </div>
-    <p class="stat-foot" style="margin-top:18px;">Esta página se actualiza sola cada 3 segundos.</p>
   {% endif %}
-</div>
-{% endblock %}
+</section>
+{% endautoescape %}{% endblock %}

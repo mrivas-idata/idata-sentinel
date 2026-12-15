@@ -1,0 +1,68 @@
+{% extends "base.html.jinja2" %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}Cuentas — IDATA Sentinel{% endblock %}
+{% block crumbs %}<li><a href="/">Panel principal</a></li><li aria-current="page">Cuentas</li>{% endblock %}
+
+{% block content %}{% autoescape true %}
+<div class="page-head"><div class="page-head-main">
+  <h1 class="page-title">Cuentas de usuario</h1>
+  <p class="page-sub">Activa solicitudes, desactiva cuentas o genera un enlace para restablecer una contraseña.
+    La administración de cuentas <strong>no da acceso</strong> a los sitios ni a los análisis de otras personas.</p>
+</div></div>
+
+{% if notice %}
+  <div class="alert" data-tone="{{ notice[0] }}" role="status">{{ ui.icon("check" if notice[0] == "good" else "alert") }}
+    <div><strong>{{ notice[1] }}.</strong> <p>{{ notice[2] }}</p></div></div>
+{% endif %}
+{% if reset_link %}
+  <div class="alert" data-tone="warn" role="status">{{ ui.icon("lock") }}
+    <div><strong>Enlace de un solo uso.</strong>
+      <p>Cópialo ahora: no se vuelve a mostrar ni queda guardado en texto legible.</p>
+      <p class="url-line" style="user-select: all;">{{ reset_link }}</p></div></div>
+{% endif %}
+
+<p class="small muted" style="margin-bottom: 12px;">Registro de cuentas nuevas:
+  {% if registration == "abierto" %}abierto (las cuentas quedan activas de inmediato)
+  {% elif registration == "cerrado" %}cerrado
+  {% else %}con aprobación (las solicitudes quedan pendientes hasta que las actives){% endif %}.</p>
+
+<div class="panel table-wrap">
+  <table class="table">
+    <caption class="sr-only">Cuentas registradas</caption>
+    <thead><tr><th scope="col">Correo</th><th scope="col">Nombre</th><th scope="col">Rol</th><th scope="col">Estado</th>
+      <th scope="col">Creada</th><th scope="col">Último ingreso</th><th scope="col">Acciones</th></tr></thead>
+    <tbody>
+    {% for u in users %}
+      <tr>
+        <td>{{ u.email }}{% if u.is_self %} <span class="muted small">(tú)</span>{% endif %}</td>
+        <td>{{ u.name or "—" }}</td>
+        <td>{{ "Administración" if u.role == "admin" else "Usuario" }}</td>
+        <td>{{ {"active": "Activa", "pending": "Pendiente", "disabled": "Desactivada"}[u.status] }}</td>
+        <td>{{ u.created_human }}</td>
+        <td>{{ u.last_login_human }}</td>
+        <td>
+          <div class="page-head-actions">
+          {% if not u.is_self %}
+            <form method="post" action="/admin/usuarios/{{ u.id }}/estado" data-submit-once>
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              {% if u.status == "active" %}
+                <input type="hidden" name="estado" value="disabled">
+                <button class="btn btn-ghost btn-sm" type="submit">Desactivar</button>
+              {% else %}
+                <input type="hidden" name="estado" value="active">
+                <button class="btn btn-sm" type="submit">Activar</button>
+              {% endif %}
+            </form>
+          {% endif %}
+            <form method="post" action="/admin/usuarios/{{ u.id }}/restablecer" data-submit-once>
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn btn-ghost btn-sm" type="submit">Enlace para nueva contraseña</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endautoescape %}{% endblock %}

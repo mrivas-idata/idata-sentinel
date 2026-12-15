@@ -58,6 +58,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 # porque un volumen persistente se monta en un único servicio y web y worker
 # separados no podrían compartir la base SQLite.
 #
-# `serve` se niega a escuchar en 0.0.0.0 sin token, así que IDATA_SENTINEL_TOKEN
-# es obligatorio en el despliegue.
+# `serve` se niega a escuchar en 0.0.0.0 si no se declara que hay HTTPS delante:
+# IDATA_SENTINEL_HTTPS=1 es obligatorio en el despliegue (cookies Secure y HSTS).
 CMD ["sh", "-c", "idata-sentinel serve --host 0.0.0.0 --port ${PORT:-8000} --con-monitoreo"]

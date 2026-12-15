@@ -1,0 +1,54 @@
+{% extends "base.html.jinja2" %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}Mi cuenta — IDATA Sentinel{% endblock %}
+{% block crumbs %}<li><a href="/">Panel principal</a></li><li aria-current="page">Mi cuenta</li>{% endblock %}
+
+{% block content %}{% autoescape true %}
+<div class="page-head"><div class="page-head-main">
+  <h1 class="page-title">Mi cuenta</h1>
+  <p class="page-sub">Tus datos de acceso. Los sitios, análisis, informes y prioridades de esta cuenta solo los ves tú.</p>
+</div></div>
+
+{% if notice %}
+  <div class="alert" data-tone="{{ notice[0] }}" role="status">{{ ui.icon("check" if notice[0] == "good" else "alert") }}
+    <div><strong>{{ notice[1] }}.</strong> <p>{{ notice[2] }}</p></div></div>
+{% endif %}
+{% if errors %}
+  <div class="alert" data-tone="critical" role="alert">{{ ui.icon("alert") }}
+    <div><strong>No se cambió la contraseña.</strong><ul class="bullets small">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div></div>
+{% endif %}
+
+<div class="account-grid">
+  <section class="panel" aria-labelledby="h-datos">
+    <h2 class="section-title" id="h-datos">Datos de la cuenta</h2>
+    <dl class="kv" style="margin-top: 12px;">
+      <dt>Correo</dt><dd>{{ user.email }}</dd>
+      {% if user.name %}<dt>Nombre</dt><dd>{{ user.name }}</dd>{% endif %}
+      <dt>Rol</dt><dd>{{ "Administración" if user.is_admin else "Usuario" }}</dd>
+      <dt>Creada</dt><dd>{{ created_human }}</dd>
+    </dl>
+    <p class="hint" style="margin-top: 14px;">La sesión se cierra sola tras 2 horas sin actividad y, como máximo, 12 horas después de ingresar.</p>
+  </section>
+
+  <section class="panel" aria-labelledby="h-clave">
+    <h2 class="section-title" id="h-clave">Cambiar contraseña</h2>
+    <form method="post" action="/cuenta/clave" data-submit-once style="margin-top: 12px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="field">
+        <label for="actual">Contraseña actual</label>
+        <input type="password" id="actual" name="actual" autocomplete="current-password" maxlength="256" required>
+      </div>
+      <div class="field">
+        <label for="nueva">Nueva contraseña</label>
+        <input type="password" id="nueva" name="nueva" autocomplete="new-password" minlength="{{ password_min }}" maxlength="256" required aria-describedby="nueva-hint">
+        <p class="hint" id="nueva-hint">Al menos {{ password_min }} caracteres. Al cambiarla se cierran tus otras sesiones.</p>
+      </div>
+      <div class="field">
+        <label for="nueva2">Repite la nueva contraseña</label>
+        <input type="password" id="nueva2" name="nueva2" autocomplete="new-password" minlength="{{ password_min }}" maxlength="256" required>
+      </div>
+      <button class="btn" type="submit" style="margin-top: 16px;">Guardar contraseña</button>
+    </form>
+  </section>
+</div>
+{% endautoescape %}{% endblock %}

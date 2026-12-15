@@ -1,47 +1,187 @@
 {% extends "base.html.jinja2" %}
-{% block title %}Ayuda por módulo — IDATA Sentinel{% endblock %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}Centro de ayuda — IDATA Sentinel{% endblock %}
+{% block crumbs %}<li>Recursos</li><li aria-current="page">Centro de ayuda</li>{% endblock %}
 
-{% block content %}
-<div class="topbar">
-  <div>
-    <h1 class="page-title">Ayuda por módulo</h1>
-    <p class="page-sub">Qué revisa cada módulo, qué hallazgos produce y bajo qué límites legales opera.</p>
+{% block content %}{% autoescape true %}
+<header class="page-head">
+  <div class="page-head-main">
+    <h1 class="page-title">Centro de ayuda</h1>
+    <p class="page-sub">{{ center.intro.text }}</p>
+  </div>
+  <div class="page-head-actions">
+    <label class="visually-hidden" for="help-search">Buscar en la ayuda</label>
+    <div class="input-icon help-search">{{ ui.icon("search", "icon-sm") }}
+      <input type="search" id="help-search" placeholder="Buscar un término o una función…" data-help-search autocomplete="off"></div>
+  </div>
+</header>
+
+<div class="help-layout">
+  <nav class="help-index" aria-label="Secciones de la ayuda" data-scrollspy>
+    <a href="#primeros-pasos">Primeros pasos</a>
+    <a href="#modulos-plataforma">Cómo usar cada función</a>
+    <a href="#como-funciona">Cómo funciona el análisis</a>
+    <a href="#puntuaciones">Puntuaciones y prioridades</a>
+    <a href="#glosario">Glosario</a>
+    <a href="#modulos-diagnostico">Módulos de diagnóstico</a>
+  </nav>
+
+  <div class="help-content">
+    {# A. Primeros pasos #}
+    <section class="panel section" id="primeros-pasos" aria-labelledby="h-pp">
+      <div class="panel-head"><div><div class="eyebrow">A</div><h2 class="section-title" id="h-pp">Primeros pasos</h2>
+        <p class="section-sub">{{ center.intro.title }}: sirve para…</p></div></div>
+      <div class="panel-body">
+        <ul class="use-list">{% for u in center.intro.uses %}<li>{{ ui.icon("check", "icon-sm") }} {{ u }}</li>{% endfor %}</ul>
+        <ol class="numbered-steps">
+          {% for s in center.first_steps %}
+          <li><span class="step-num" aria-hidden="true">{{ loop.index }}</span>
+            <div><strong>{{ s.title }}</strong><p>{{ s.text }}</p>
+              {% if s.link %}<a class="small" href="{{ s.link }}">{{ s.link_label }} →</a>{% endif %}</div></li>
+          {% endfor %}
+        </ol>
+      </div>
+    </section>
+
+    {# B. Guías por función #}
+    <section class="section" id="modulos-plataforma" aria-labelledby="h-mp">
+      <div class="section-head"><div><div class="eyebrow">B</div><h2 class="section-title" id="h-mp">Cómo usar cada función</h2>
+        <p class="section-sub">Pasos concretos para cada parte de la plataforma. También se abren con el botón «?» dentro de cada sección.</p></div></div>
+      <div class="guide-grid">
+        {% for g in center.guides %}
+        <details class="panel guide" id="guia-{{ g.key }}" data-help-item>
+          <summary>
+            <span class="guide-icon">{{ ui.icon(g.icon) }}</span>
+            <span class="guide-head"><strong>{{ g.title }}</strong><span class="small muted">{{ g.summary }}</span></span>
+            {{ ui.icon("chevron", "icon-sm chev") }}
+          </summary>
+          <div class="guide-body">
+            <ol class="mini-steps">{% for st in g.steps %}<li>{{ st }}</li>{% endfor %}</ol>
+            {% if g.tip %}<p class="guide-tip">{{ ui.icon("info", "icon-sm") }} {{ g.tip }}</p>{% endif %}
+            {% if g.link %}<a class="btn btn-ghost btn-sm" href="{{ g.link }}">{{ g.link_label }} →</a>{% endif %}
+          </div>
+        </details>
+        {% endfor %}
+      </div>
+    </section>
+
+    {# C. Cómo funciona #}
+    <section class="panel section" id="como-funciona" aria-labelledby="h-cf">
+      <div class="panel-head"><div><div class="eyebrow">C</div><h2 class="section-title" id="h-cf">Cómo funciona el análisis</h2>
+        <p class="section-sub">Del sitio web al informe, en cinco etapas.</p></div></div>
+      <div class="panel-body">
+        <ol class="flow" aria-label="Etapas del análisis">
+          {% for s in center.analysis_flow %}<li class="flow-step"><span class="flow-num">{{ loop.index }}</span><strong>{{ s.title }}</strong><p>{{ s.text }}</p></li>{% endfor %}
+        </ol>
+        <h3 class="eyebrow" style="margin-top: 18px;">Limitaciones</h3>
+        <ul class="bullets">{% for l in center.limitations %}<li>{{ l }}</li>{% endfor %}</ul>
+      </div>
+    </section>
+
+    {# Puntuaciones #}
+    <section class="panel section" id="puntuaciones" aria-labelledby="h-pu">
+      <div class="panel-head"><div><h2 class="section-title" id="h-pu">Puntuaciones, severidad y prioridades</h2>
+        <p class="section-sub">Cuatro conceptos distintos que conviene no mezclar.</p></div></div>
+      <div class="panel-body">
+        <div class="concept-grid">
+          <div class="concept" data-tone="accent"><strong>Evaluación técnica</strong>
+            <p>Parte de 100 y resta puntos por cada hallazgo según su severidad y probabilidad. La fórmula es fija y es la misma para todos los sitios.</p></div>
+          <div class="concept" data-tone="personal"><strong>Evaluación personalizada</strong>
+            <p>Usa los mismos hallazgos, pero pondera cada aspecto según tus prioridades. Con todo en «Media» es igual a la técnica.</p></div>
+          <div class="concept" data-tone="serious"><strong>Severidad</strong>
+            <p>Gravedad técnica de un hallazgo (crítica, alta, media, baja, informativa). Nunca cambia con tus prioridades.</p></div>
+          <div class="concept" data-tone="sky"><strong>Prioridad de corrección</strong>
+            <p>Qué conviene corregir primero: «Corrige primero» ordena por severidad y estima cuántos puntos recuperarías.</p></div>
+        </div>
+        <div class="table-wrap" style="margin-top: 16px;">
+          <table class="table">
+            <caption class="small muted" style="text-align: left; caption-side: top; padding-bottom: 6px;">Parámetros de la fórmula técnica (leídos de la configuración de la aplicación)</caption>
+            <thead><tr><th scope="col">Severidad</th><th scope="col" class="num">Puntos que resta</th><th scope="col" class="num">Nota máxima posible</th></tr></thead>
+            <tbody>
+              {% for k in ui.SEV_KEYS %}<tr><th scope="row">{{ ui.sev_badge(k) }}</th><td class="num">{{ score_rules.weights.get(k, 0) }}</td>
+                <td class="num">{{ score_rules.caps.get(k, "—") if score_rules.caps.get(k) else "—" }}</td></tr>{% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="hint">Cada hallazgo adicional de la misma severidad resta un {{ ((1 - score_rules.decay) * 100) | round | int }} % menos que el anterior. Notas: A ≥ 90 · B ≥ 80 · C ≥ 70 · D ≥ 60 · F &lt; 60. La puntuación no es una garantía de seguridad ni una certificación legal.</p>
+        <h3 class="help-sub">Niveles de prioridad</h3>
+        <p class="small">Un nivel más alto hace que los problemas de ese aspecto resten más puntos en la evaluación personalizada; uno más bajo, menos. La evaluación técnica no cambia.</p>
+        <ul class="prio-levels">
+          {% for key, label, factor in levels %}
+            <li><span class="prio" data-level="{{ key }}">{{ label }}</span>
+              <span class="prio-levels-short">{% if factor == 0 %}No influye{% elif factor == 1 %}Influencia estándar{% elif factor > 1 %}Influye más{% else %}Influye menos{% endif %}
+                <span class="muted">(×{{ ("%g" | format(factor)) | replace(".", ",") }})</span></span></li>
+          {% endfor %}
+        </ul>
+        <p class="hint">El «×» multiplica los puntos que resta cada hallazgo de ese aspecto: más de 1 pesa más de lo normal, 1 es lo normal, menos de 1 pesa menos y 0 no resta.</p>
+        <h3 class="help-sub">Aspectos que puedes priorizar ({{ aspects | length }})</h3>
+        <div class="aspect-cards">
+          {% for a in aspects %}
+          <details class="aspect-card">
+            <summary><span class="aspect-card-name">{{ a.label }}</span><span class="aspect-card-brief">{{ a.description.split(" (")[0].rstrip(".") }}.</span>
+              <span class="aspect-card-more">Qué evalúa {{ ui.icon("chevron", "icon-sm chev") }}</span></summary>
+            <p>{{ a.description }}</p>
+            <a class="small" href="/prioridades#aspecto-{{ a.key }}">Cambiar su prioridad →</a>
+          </details>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+
+    {# D. Glosario #}
+    <section class="section" id="glosario" aria-labelledby="h-gl">
+      <div class="section-head"><div><div class="eyebrow">D</div><h2 class="section-title" id="h-gl">Glosario</h2>
+        <p class="section-sub">Términos técnicos explicados en lenguaje simple. «Leer explicación» abre la ficha completa.</p></div></div>
+      <div class="glossary-grid">
+        {% for key, e in glossary_data.items() | sort(attribute="1.term") %}
+        <article class="gcard" id="termino-{{ key }}" data-help-item>
+          <h3 class="gcard-term" title="{{ e.term }}">{{ e.term }}</h3>
+          <p class="gcard-full" title="{{ e.full }}">{{ e.full or "Término técnico" }}</p>
+          <p class="gcard-short">{{ e.short or e.what }}</p>
+          <div class="gcard-foot">
+            <span class="gcard-tag">{% if e.risk %}Incluye riesgos y ejemplo{% elif e.example %}Incluye un ejemplo{% else %}Ficha completa{% endif %}</span>
+            <a class="btn btn-ghost btn-sm" href="#termino-{{ key }}" data-term="{{ key }}" aria-label="Leer explicación de {{ e.term }}">Leer explicación</a>
+          </div>
+          {# Texto completo: solo para la búsqueda (la ficha se abre en un panel). #}
+          <div hidden>{{ e.what }} {{ e.purpose }} {{ e.why }} {{ e.example }} {{ e.risk }}</div>
+        </article>
+        {% endfor %}
+      </div>
+      <p class="small muted" data-help-empty hidden>No hay resultados para esa búsqueda.</p>
+    </section>
+
+    {# Módulos de diagnóstico (contenido anterior de /ayuda) #}
+    <section class="section" id="modulos-diagnostico" aria-labelledby="h-md">
+      <div class="section-head"><div><h2 class="section-title" id="h-md">Módulos de diagnóstico</h2>
+        <p class="section-sub">Qué revisa cada módulo, qué hallazgos produce y bajo qué límites legales opera.</p></div></div>
+      <div class="grid" style="gap: 12px;">
+        {% for m in modules %}
+        <details class="panel guide" id="{{ m.alias }}" data-help-item>
+          <summary><span class="guide-icon">{{ ui.icon("layers") }}</span>
+            <span class="guide-head"><strong>{{ m.label }}</strong><span class="small muted">{{ m.phase }}</span></span>{{ ui.icon("chevron", "icon-sm chev") }}</summary>
+          <div class="guide-body">
+            <p style="color: var(--text-2); max-width: 90ch;">{{ m.purpose }}</p>
+            <div class="grid grid-2" style="margin-top: 12px;">
+              <div><h3 class="eyebrow" style="margin-bottom: 8px;">Qué revisa</h3>
+                <ul class="bullets">{% for item in m.what_it_does %}<li>{{ item }}</li>{% endfor %}</ul></div>
+              <div><h3 class="eyebrow" style="margin-bottom: 8px;">Hallazgos característicos</h3>
+                <ul class="bullets">{% for item in m.key_findings %}<li>{{ item }}</li>{% endfor %}</ul></div>
+            </div>
+            <div class="alert alert-compact" data-tone="warn" style="margin-top: 12px;">{{ ui.icon("scale") }}
+              <div><strong>Límites legales.</strong> {{ m.legal }}</div></div>
+            <details class="tech">
+              <summary>{{ ui.icon("code", "icon-sm") }} Uso desde la línea de comandos {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+              <div class="tech-body">
+                <p class="small muted">Opción para limitar el análisis a este módulo: <code>--modules {{ m.alias }}</code></p>
+                {% for example in m.examples %}<div class="cmd">{{ example }}</div>{% endfor %}
+                <p class="small muted">En el informe: {{ m.report_section }}</p>
+              </div>
+            </details>
+          </div>
+        </details>
+        {% endfor %}
+      </div>
+    </section>
   </div>
 </div>
-
-{% for m in modules %}
-<div class="card" id="{{ m.alias }}">
-  <div style="display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin-bottom: 6px;">
-    <h2 style="margin:0; font-size:19px; font-weight:650;">{{ m.label }}</h2>
-    <span class="chip">{{ m.phase }}</span>
-    <span class="chip mono">--modules {{ m.alias }}</span>
-  </div>
-  <p style="color: var(--ink-2); margin: 0 0 16px;">{{ m.purpose }}</p>
-
-  <div class="grid grid-2">
-    <div class="help-section">
-      <h3 class="card-title">Qué revisa</h3>
-      <ul class="help-list">
-        {% for item in m.what_it_does %}<li>{{ item }}</li>{% endfor %}
-      </ul>
-    </div>
-    <div class="help-section">
-      <h3 class="card-title">Hallazgos característicos</h3>
-      <ul class="help-list">
-        {% for item in m.key_findings %}<li>{{ item }}</li>{% endfor %}
-      </ul>
-    </div>
-  </div>
-
-  <div class="notice notice-warn" style="margin-top: 18px;">
-    <span>§</span><div><strong>Límites legales.</strong> {{ m.legal }}</div>
-  </div>
-
-  <h3 class="card-title" style="margin-top: 20px;">Uso desde la CLI</h3>
-  {% for example in m.examples %}
-    <div class="mono" style="background: var(--surface-2); padding: 9px 12px; border-radius: 8px; margin-bottom: 6px;">{{ example }}</div>
-  {% endfor %}
-  <p class="stat-foot" style="margin-top: 12px;">En el reporte: {{ m.report_section }}</p>
-</div>
-{% endfor %}
-{% endblock %}
+{% endautoescape %}{% endblock %}

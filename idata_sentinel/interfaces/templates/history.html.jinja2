@@ -1,0 +1,259 @@
+{% extends "base.html.jinja2" %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}Historial de {{ host }} — IDATA Sentinel{% endblock %}
+{% block crumbs %}<li><a href="/">Panel principal</a></li><li><a href="/objetivo?target={{ target | urlencode }}">{{ host }}</a></li><li aria-current="page">Historial</li>{% endblock %}
+{% block topbar_actions %}{% autoescape true %}
+  <a class="btn btn-ghost btn-sm" href="/objetivo?target={{ target | urlencode }}">{{ ui.icon("file", "icon-sm") }}<span class="btn-label">Último informe</span></a>
+{% endautoescape %}{% endblock %}
+
+{% block content %}{% autoescape true %}
+{% set STATUS = {
+  "activo": ("Activo", "serious", "Sigue presente en la última inspección."),
+  "reaparecido": ("Reapareció", "critical", "Había dejado de aparecer y volvió a detectarse."),
+  "no_observado": ("No observado (pendiente de verificación)", "warn", "Dejó de aparecer, pero el control no pudo confirmarlo: no se da por solucionado."),
+  "solucionado": ("Solucionado", "good", "El mismo control se ejecutó después y ya no lo detectó."),
+} %}
+{% set last = versions[-1] %}
+{% set first = versions[0] %}
+{% set q = "target=" ~ (target | urlencode) %}
+
+<div class="hist">
+<header class="page-head">
+  <div class="page-head-main">
+    <div class="eyebrow">{{ host }}</div>
+    <h1 class="page-title">Historial de inspecciones</h1>
+    <p class="page-sub">{{ versions | length }} inspección(es) registrada(s) desde el {{ first.scanned_human }}. Cada una se guarda por separado: una inspección nueva nunca reemplaza a las anteriores.</p>
+  </div>
+  <div class="page-head-actions">
+    {{ ui.help_button("historial", "Cómo leer el historial") }}
+    <a class="btn btn-ghost" href="/objetivo?{{ q }}">{{ ui.icon("file", "icon-sm") }} Ver último informe</a>
+    {% if not archived %}<a class="btn" href="/nuevo?{{ q }}&rescan=1">{{ ui.icon("refresh", "icon-sm") }} Volver a analizar</a>{% endif %}
+  </div>
+</header>
+
+{% if archived %}<div class="alert alert-compact" data-tone="warn">{{ ui.icon("info") }}<div>Este objetivo está eliminado del panel; su historial se conserva.</div></div>{% endif %}
+
+{# 1 · Estado actual y cambios recientes: tres cifras, no más #}
+<section class="hist-summary panel" aria-labelledby="h-estado">
+  <h2 id="h-estado" class="visually-hidden">Estado actual</h2>
+  <div class="hist-figures">
+    <div class="hist-figure">
+      <span class="hist-label">Puntuación actual</span>
+      <span class="hist-value">{{ last.score }}<small>/100</small></span>
+      <span class="grade-chip" data-tone="{{ ui.GRADE_TONE.get(last.grade, 'neutral') }}">Nota <strong>{{ last.grade }}</strong></span>
+    </div>
+    <div class="hist-figure">
+      <span class="hist-label">Respecto a la inspección anterior</span>
+      {% if last.delta is not none %}{% set d = last.delta %}
+      <span class="hist-value score-delta" data-trend="{{ 'up' if d > 0 else ('down' if d < 0 else 'flat') }}">{{ ("+" ~ d) if d > 0 else d }}<small> pts</small></span>
+      <span class="muted small">{{ "Mejoró" if d > 0 else ("Empeoró" if d < 0 else "Sin cambio") }}</span>
+      {% else %}<span class="hist-value muted">—</span><span class="muted small">Primera inspección</span>{% endif %}
+    </div>
+    <div class="hist-figure">
+      <span class="hist-label">Desde la primera inspección</span>
+      {% if versions | length > 1 %}{% set dd = last.score - first.score %}
+      <span class="hist-value score-delta" data-trend="{{ 'up' if dd > 0 else ('down' if dd < 0 else 'flat') }}">{{ ("+" ~ dd) if dd > 0 else dd }}<small> pts</small></span>
+      <span class="muted small">{{ first.score }} → {{ last.score }}</span>
+      {% else %}<span class="hist-value muted">—</span><span class="muted small">Sin datos anteriores</span>{% endif %}
+    </div>
+  </div>
+  <div class="hist-recent">
+    <h3 class="hist-h3">Cambios recientes</h3>
+    {% if latest_cmp %}{% set c = latest_cmp %}
+    <ul class="change-sym">
+      <li><span class="sym" data-sym="new" aria-hidden="true">+</span><strong>{{ c.new | length }}</strong> problema(s) nuevo(s)</li>
+      <li><span class="sym" data-sym="solved" aria-hidden="true">✓</span><strong>{{ c.resolved | length }}</strong> solucionado(s)</li>
+      {% if c.not_observed %}<li><span class="sym" data-sym="pending" aria-hidden="true">?</span><strong>{{ c.not_observed | length }}</strong> no observado(s), pendiente(s) de verificación</li>{% endif %}
+      <li><span class="sym" data-sym="same" aria-hidden="true">=</span><strong>{{ c.persisting | length }}</strong> persisten</li>
+      {% if c.worsened %}<li><span class="sym" data-sym="worse" aria-hidden="true">↑</span><strong>{{ c.worsened | length }}</strong> empeoraron de severidad</li>{% endif %}
+      {% if c.improved %}<li><span class="sym" data-sym="better" aria-hidden="true">↓</span><strong>{{ c.improved | length }}</strong> bajaron de severidad</li>{% endif %}
+    </ul>
+    {% if not c.same_scope %}<p class="small hist-warn">{{ ui.icon("info", "icon-sm") }} Las dos últimas inspecciones no usaron el mismo alcance: compara con cautela.</p>{% endif %}
+    <a class="btn btn-ghost btn-sm" href="/objetivo/versiones?{{ q }}&desde={{ versions[-2].id }}&hasta={{ last.id }}">{{ ui.icon("compare", "icon-sm") }} Ver qué cambió en detalle</a>
+    {% else %}
+    <p class="small">Todavía no hay inspecciones anteriores con las que comparar. El registro histórico comenzó con esta inspección: la próxima auditoría se agregará aquí sin reemplazarla.</p>
+    {% endif %}
+  </div>
+</section>
+
+{# 2 · Línea de tiempo: gráfico + selector de versión #}
+<section class="section panel hist-block" aria-labelledby="h-evo" data-vtimeline>
+  <div class="hist-block-head">
+    <h2 id="h-evo" class="section-title">Evolución</h2>
+    <p class="section-sub">Cada punto es una inspección. Selecciona un punto o una versión para ver su resumen.</p>
+  </div>
+  {% if evolution and evolution.points | length > 1 %}
+    <div class="hist-chart">{{ ui.evolution(evolution) }}</div>
+    <p class="chart-note">Puntuación registrada al momento de cada inspección (0–100). Líneas punteadas: umbrales de nota.{% if chart_hidden %} Se muestran las últimas {{ evolution.points | length }}; las {{ chart_hidden }} anteriores están en la tabla.{% endif %}</p>
+    {% set blocked = versions | selectattr("status.key", "equalto", "bloqueada") | list %}
+    {% if blocked %}<p class="chart-note hist-warn">{{ ui.icon("info", "icon-sm") }} {% for b in blocked %}v{{ b.number }}{{ ", " if not loop.last }}{% endfor %}: inspección bloqueada por una protección anti-bot. Su puntuación no describe el sitio real; tómala como un análisis fallido, no como un empeoramiento.</p>{% endif %}
+  {% endif %}
+  <div class="vt-strip" role="tablist" aria-label="Versiones">
+    {% for v in versions %}
+    <button type="button" class="vt-chip" role="tab" data-vt-select="{{ v.id }}" aria-selected="{{ 'true' if loop.last else 'false' }}" aria-controls="vt-panel-{{ v.id }}">
+      <span class="vt-chip-dot" data-tone="{{ ui.GRADE_TONE.get(v.grade, 'neutral') }}" aria-hidden="true"></span>
+      <span>v{{ v.number }}</span><span class="vt-chip-score">{{ v.score }}</span>
+    </button>
+    {% endfor %}
+  </div>
+  {% for v in versions %}
+  <div class="vt-panel" id="vt-panel-{{ v.id }}" role="tabpanel" data-vt-panel="{{ v.id }}" {% if not loop.last %}hidden{% endif %}>
+    <div class="vt-panel-head">
+      <div>
+        <strong class="vt-panel-title">Versión {{ v.number }}</strong>
+        <span class="muted small">{{ v.scanned_human }} · {{ ui.MODE_LABEL.get(v.mode, v.mode) }}</span>
+      </div>
+      <span class="tag" data-tone="{{ v.status.tone }}">{{ v.status.label }}</span>
+    </div>
+    <dl class="vt-facts">
+      <div><dt>Puntuación</dt><dd><span class="grade-chip" data-tone="{{ ui.GRADE_TONE.get(v.grade, 'neutral') }}">{{ v.score }} · <strong>{{ v.grade }}</strong></span>
+        {% if v.delta is not none %}<span class="score-delta" data-trend="{{ 'up' if v.delta > 0 else ('down' if v.delta < 0 else 'flat') }}">{{ ("+" ~ v.delta) if v.delta > 0 else (v.delta if v.delta else "sin cambio") }}</span>{% endif %}</dd></div>
+      <div><dt>Hallazgos</dt><dd>{{ v.total }}{% if v.counts.critical or v.counts.high %} <span class="muted small">({{ v.counts.critical }} crítico(s), {{ v.counts.high }} alto(s))</span>{% endif %}</dd></div>
+    </dl>
+    {% if v.status.note %}<p class="small muted">{{ v.status.note }}</p>{% endif %}
+    {% if v.changes %}{% set ch = v.changes %}
+    <div class="vt-changes">
+      <h3 class="hist-h3">Principales cambios respecto a la versión anterior</h3>
+      {% if not (ch.new or ch.resolved or ch.not_observed or ch.worsened or ch.improved) %}
+        <p class="small">Sin cambios en los problemas detectados.</p>
+      {% else %}
+      <ul class="change-sym">
+        {% for t in ch.new[:3] %}<li><span class="sym" data-sym="new" aria-label="Nuevo">+</span>{{ t }}</li>{% endfor %}
+        {% if ch.new | length > 3 %}<li class="muted small">… y {{ ch.new | length - 3 }} nuevo(s) más</li>{% endif %}
+        {% for t in ch.resolved[:3] %}<li><span class="sym" data-sym="solved" aria-label="Solucionado">✓</span>{{ t }}</li>{% endfor %}
+        {% if ch.resolved | length > 3 %}<li class="muted small">… y {{ ch.resolved | length - 3 }} solucionado(s) más</li>{% endif %}
+        {% if ch.not_observed %}<li><span class="sym" data-sym="pending" aria-label="No observado">?</span>{{ ch.not_observed }} problema(s) no observado(s): pendiente(s) de verificación</li>{% endif %}
+        {% if ch.worsened %}<li><span class="sym" data-sym="worse" aria-label="Empeoró">↑</span>{{ ch.worsened }} empeoraron de severidad</li>{% endif %}
+        {% if ch.improved %}<li><span class="sym" data-sym="better" aria-label="Mejoró">↓</span>{{ ch.improved }} bajaron de severidad</li>{% endif %}
+      </ul>
+      {% endif %}
+      {% if not ch.same_scope %}<p class="small hist-warn">{{ ui.icon("info", "icon-sm") }} Esta inspección usó un alcance distinto a la anterior.</p>{% endif %}
+    </div>
+    {% elif loop.first %}<p class="small muted">Primera inspección registrada de este sitio.</p>{% endif %}
+    <div class="vt-actions">
+      <a class="btn btn-sm" href="/objetivo?{{ q }}&version={{ v.id }}">Ver resultados de esta versión</a>
+      <a class="btn btn-ghost btn-sm" href="/objetivo/informe?{{ q }}&version={{ v.id }}">{{ ui.icon("file", "icon-sm") }} Informe</a>
+      {% if not loop.first %}<a class="btn btn-ghost btn-sm" href="/objetivo/versiones?{{ q }}&desde={{ versions[loop.index0 - 1].id }}&hasta={{ v.id }}">{{ ui.icon("compare", "icon-sm") }} Qué cambió</a>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</section>
+
+{# 3 · Inspecciones y seguimiento, en pestañas para no alargar la página #}
+<section class="section panel hist-block" aria-label="Detalle del historial">
+  <div class="tabs" role="tablist" aria-label="Detalle del historial" data-tabs>
+    <button type="button" class="tab" role="tab" id="tab-insp" aria-controls="panel-insp" aria-selected="true">Inspecciones <span class="count">{{ versions | length }}</span></button>
+    <button type="button" class="tab" role="tab" id="tab-track" aria-controls="panel-track" aria-selected="false">Seguimiento de hallazgos <span class="count">{{ timeline | length }}</span></button>
+  </div>
+
+  <div id="panel-insp" role="tabpanel" aria-labelledby="tab-insp" class="hist-tabpanel">
+    <div class="hist-toolbar">
+      <p class="section-sub">Todas las inspecciones guardadas, {{ "de la más antigua a la más reciente" if orden == "asc" else "de la más reciente a la más antigua" }}.</p>
+      <a class="btn btn-ghost btn-sm" href="/objetivo/historial?{{ q }}&orden={{ 'desc' if orden == 'asc' else 'asc' }}">{{ ui.icon("history", "icon-sm") }} {{ "Ver primero la más reciente" if orden == "asc" else "Ver primero la más antigua" }}</a>
+    </div>
+    <form method="get" action="/objetivo/versiones" data-version-pick>
+      <input type="hidden" name="target" value="{{ target }}">
+      <div class="table-wrap">
+        <table class="table insp-table">
+          <thead><tr>
+            {% if versions | length > 1 %}<th scope="col" class="pick-col"><span class="visually-hidden">Comparar</span></th>{% endif %}
+            <th scope="col">Versión</th><th scope="col">Fecha</th><th scope="col">Estado</th>
+            <th scope="col" class="num">Puntuación</th><th scope="col">Hallazgos</th><th scope="col"><span class="visually-hidden">Acciones</span></th>
+          </tr></thead>
+          <tbody>
+          {% for v in (versions if orden == "asc" else versions | reverse) %}
+            <tr>
+              {% if versions | length > 1 %}<td class="pick-col"><input type="checkbox" name="v" value="{{ v.id }}" aria-label="Seleccionar versión {{ v.number }} para comparar" {% if v.id in (versions[-2].id, last.id) %}checked{% endif %}></td>{% endif %}
+              <td class="c-ver"><span class="cell-main">Versión {{ v.number }}</span>
+                <span class="cell-sub">{{ ui.MODE_LABEL.get(v.mode, v.mode) }}{% if v.id == last.id %} · actual{% endif %}{% if v.is_baseline %} · línea base{% endif %}</span></td>
+              <td class="nowrap c-date">{{ v.scanned_human }}</td>
+              <td class="c-st"><span class="tag" data-tone="{{ v.status.tone }}" {% if v.status.note %}title="{{ v.status.note }}"{% endif %}>{{ v.status.label }}</span></td>
+              <td class="num nowrap c-score"><span class="grade-chip" data-tone="{{ ui.GRADE_TONE.get(v.grade, 'neutral') }}">{{ v.score }} · <strong>{{ v.grade }}</strong></span>
+                {% if v.delta %}<span class="score-delta small" data-trend="{{ 'up' if v.delta > 0 else 'down' }}">{{ ("+" ~ v.delta) if v.delta > 0 else v.delta }}</span>{% endif %}</td>
+              <td class="c-find"><span class="insp-count">{{ v.total }}</span>
+                {% if v.total %}<span class="sevbar sevbar-sm" role="img" aria-label="{% for k in ui.SEV_KEYS if v.counts[k] %}{{ v.counts[k] }} {{ ui.SEV_LABEL[k] | lower }}{{ ', ' if not loop.last }}{% endfor %}">{% for k in ui.SEV_KEYS if v.counts[k] %}<span data-sev="{{ k }}" style="width: {{ v.counts[k] * 100 / v.total }}%"></span>{% endfor %}</span>{% endif %}</td>
+              <td class="nowrap c-act"><a class="btn btn-ghost btn-sm" href="/objetivo?{{ q }}&version={{ v.id }}">Ver resultados</a>
+                <a class="btn btn-ghost btn-sm" href="/objetivo/informe?{{ q }}&version={{ v.id }}" aria-label="Informe de la versión {{ v.number }}">{{ ui.icon("file", "icon-sm") }}</a></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if versions | length > 1 %}
+      <div class="hist-toolbar">
+        <p class="small muted" data-pick-hint>Marca dos o más versiones para compararlas.</p>
+        <button class="btn btn-sm" type="submit" data-pick-submit>{{ ui.icon("compare", "icon-sm") }} Comparar seleccionadas</button>
+      </div>
+      {% else %}
+      <p class="small hist-note">Solo existe esta inspección. Cuando vuelvas a analizar el sitio, la nueva se agregará aquí y podrás compararlas.</p>
+      {% endif %}
+    </form>
+  </div>
+
+  <div id="panel-track" role="tabpanel" aria-labelledby="tab-track" class="hist-tabpanel" data-track>
+    <div class="hist-toolbar">
+      <p class="section-sub">Cada fila es un problema; cada columna, una inspección. Los problemas solucionados se conservan aquí.</p>
+      <div class="seg-filter" role="group" aria-label="Filtrar por estado">
+        <button type="button" class="chip" data-track-filter="" aria-pressed="true">Todos ({{ timeline | length }})</button>
+        {% for key, st in STATUS.items() %}{% set c = timeline | selectattr("status", "equalto", key) | list | length %}
+          {% if c %}<button type="button" class="chip" data-track-filter="{{ key }}" aria-pressed="false" title="{{ st[2] }}">{{ st[0] }} ({{ c }})</button>{% endif %}{% endfor %}
+      </div>
+    </div>
+    {% if timeline %}
+    {% set shown_cols = recent | length %}
+    <div class="table-wrap">
+      <table class="table track-table">
+        <thead><tr>
+          <th scope="col">Problema</th><th scope="col">Estado</th>
+          {% for v in recent %}<th scope="col" class="num vt-col" title="{{ v.scanned_human }}">v{{ v.number }}</th>{% endfor %}
+          <th scope="col"><span class="visually-hidden">Detalle</span></th>
+        </tr></thead>
+        <tbody>
+        {% for r in timeline %}{% set st = STATUS[r.status] %}
+          <tr data-status="{{ r.status }}" data-track-row="{{ loop.index }}">
+            <td><span class="cell-main">{{ r.plain_title }}</span>
+              <span class="cell-sub">{% if r.plain_title != r.title %}<span class="tech-name">{{ r.title }}</span> · {% endif %}{{ r.aspect }}</span></td>
+            <td><span class="tag" data-tone="{{ st[1] }}" title="{{ st[2] }}">{{ st[0] }}</span></td>
+            {% for cell in r.cells[-shown_cols:] %}
+              <td class="num">{% if cell %}<span class="sev-dot" data-sev="{{ cell }}" title="{{ ui.SEV_LABEL[cell] }}">{{ ui.SEV_LABEL[cell][:1] }}</span>{% else %}<span class="muted" title="No presente">·</span>{% endif %}</td>
+            {% endfor %}
+            <td><button type="button" class="btn btn-ghost btn-sm" data-track-toggle="{{ loop.index }}" aria-expanded="false" aria-controls="track-detail-{{ loop.index }}">Seguimiento</button></td>
+          </tr>
+          <tr class="track-detail" id="track-detail-{{ loop.index }}" data-track-detail="{{ loop.index }}" hidden>
+            <td colspan="{{ shown_cols + 3 }}">
+              <dl class="vt-facts">
+                <div><dt>Primera detección</dt><dd>Versión {{ r.first_seen }}</dd></div>
+                <div><dt>Última detección</dt><dd>Versión {{ r.last_seen }}</dd></div>
+                <div><dt>Presente en</dt><dd>{{ r.appearances }} de {{ versions | length }} inspecciones ({% for s in r.segments %}v{{ s[0] }}{% if s[1] != s[0] %}–v{{ s[1] }}{% endif %}{{ ", " if not loop.last }}{% endfor %})</dd></div>
+                <div><dt>Estado actual</dt><dd>{{ st[0] }}{% if r.status == "solucionado" and r.resolved_at %} desde la versión {{ r.resolved_at }}{% endif %}</dd></div>
+              </dl>
+              {% if r.not_observed_reason %}<p class="small hist-warn">{{ ui.icon("info", "icon-sm") }} {{ r.not_observed_reason }}</p>{% endif %}
+              {% if r.status == "reaparecido" %}<p class="small">Este problema ya se había detectado antes (tramos: {% for s in r.segments %}v{{ s[0] }}{% if s[1] != s[0] %}–v{{ s[1] }}{% endif %}{{ ", " if not loop.last }}{% endfor %}); su historial anterior se mantiene vinculado.</p>{% endif %}
+              {% if r.severity_changes %}<p class="small">Cambios de severidad: {% for sc in r.severity_changes %}en v{{ sc.version }} pasó de {{ ui.SEV_LABEL[sc.before] | lower }} a {{ ui.SEV_LABEL[sc.after] | lower }}{{ "; " if not loop.last }}{% endfor %}.</p>{% endif %}
+              <details class="track-evidence">
+                <summary>Evidencia por inspección</summary>
+                <ol class="track-ev-list">
+                {% for d in r.detail | reverse %}
+                  <li><strong>v{{ d.version }}</strong> <span class="muted small">{{ d.date }}</span>
+                    {% if d.severity %}<span class="tag" data-sev="{{ d.severity }}">{{ ui.SEV_LABEL[d.severity] }}</span>
+                      {% if d.finding %}<p class="small">{{ d.finding }}</p>{% endif %}
+                      {% if d.evidence %}<pre class="track-pre">{{ d.evidence | string | truncate(1200) }}</pre>{% endif %}
+                    {% else %}<span class="muted small">No presente en esta inspección.</span>{% endif %}
+                  </li>
+                {% endfor %}
+                </ol>
+              </details>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="small muted hist-note">Letras: C = crítico, A = alto, M = medio, B = bajo, I = informativo. «·» = no presente.{% if versions | length > shown_cols %} Columnas: últimas {{ shown_cols }} inspecciones; el detalle de cada problema incluye todas.{% endif %} «No observado» significa que el problema dejó de aparecer pero el control no pudo confirmarlo (por ejemplo, el análisis fue bloqueado o usó otro alcance).</p>
+    {% else %}
+      <p class="small muted hist-note">No hay problemas registrados en las inspecciones guardadas.</p>
+    {% endif %}
+  </div>
+</section>
+</div>
+{% endautoescape %}{% endblock %}

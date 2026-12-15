@@ -97,7 +97,9 @@ def _safe_fromstring(xml_text: str) -> ElementTree.Element:
     Se rechazan explícitamente los documentos con DOCTYPE para no depender de ese
     detalle: un sitemap legítimo nunca lo necesita.
     """
-    if "<!DOCTYPE" in xml_text[:2048].upper():
+    # Todo el documento, no solo el comienzo: el DOCTYPE puede ir tras comentarios largos.
+    upper = xml_text.upper()
+    if "<!DOCTYPE" in upper or "<!ENTITY" in upper:
         raise ValueError("El documento declara un DOCTYPE; un sitemap no lo requiere.")
     try:
         from defusedxml.ElementTree import fromstring as safe_fromstring  # noqa: PLC0415

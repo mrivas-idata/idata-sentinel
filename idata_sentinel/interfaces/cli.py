@@ -674,7 +674,7 @@ def serve(
     host: str = typer.Option("127.0.0.1", "--host", help="Interfaz de escucha"),
     port: int = typer.Option(8000, "--port"),
     db: Path = typer.Option(DEFAULT_DB_PATH, "--db"),
-    token: str = typer.Option("", "--token", help="Token de acceso; vacío = app abierta"),
+    token: str = typer.Option("", "--token", help="Obsoleto: el acceso ahora es con cuentas de usuario"),
     with_scheduler: bool = typer.Option(
         False, "--con-monitoreo",
         help="Ejecuta el monitoreo dentro de este proceso (despliegue de un solo servicio)",
@@ -685,12 +685,15 @@ def serve(
 
     from idata_sentinel.interfaces.webapp import create_app
 
-    effective_token = token or os.environ.get("IDATA_SENTINEL_TOKEN", "")
-    if host not in ("127.0.0.1", "localhost") and not effective_token:
+    if token:
+        console.print("[yellow]--token ya no se usa: el acceso es con cuentas de usuario "
+                      "(/ingresar).[/yellow]")
+    https = os.environ.get("IDATA_SENTINEL_HTTPS", "").strip().lower() in {"1", "si", "sí", "true", "yes"}
+    if host not in ("127.0.0.1", "localhost", "::1") and not https:
         console.print(
-            "[red]Negado: exponer la app fuera de localhost sin token la convierte en un "
-            "escáner abierto que cualquiera puede usar contra activos de terceros.[/red]\n"
-            "Define --token o la variable IDATA_SENTINEL_TOKEN."
+            "[red]Negado: fuera de localhost las contraseñas y las cookies de sesión viajarían "
+            "sin cifrar.[/red]\n"
+            "Publica la app detrás de HTTPS (proxy o plataforma) y define IDATA_SENTINEL_HTTPS=1."
         )
         raise typer.Exit(code=1)
 
@@ -700,9 +703,10 @@ def serve(
         console.print("[dim]monitoreo continuo activo en este mismo proceso[/dim]")
 
     uvicorn.run(
-        create_app(store=ScanStore(db), token=effective_token, with_scheduler=with_scheduler),
+        create_app(store=ScanStore(db), with_scheduler=with_scheduler),
         host=host,
         port=port,
+        server_header=False,   # no anunciar el servidor ni su versión
     )
 
 

@@ -1,134 +1,247 @@
 {% extends "base.html.jinja2" %}
-{% block title %}Panel general — IDATA Sentinel{% endblock %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}Panel principal — IDATA Sentinel{% endblock %}
+{% block crumbs %}<li>Diagnóstico</li><li aria-current="page">Panel principal</li>{% endblock %}
 
-{% block content %}
-<div class="topbar">
-  <div>
-    <h1 class="page-title">Panel general</h1>
-    <p class="page-sub">Postura de seguridad de todos los objetivos bajo diagnóstico.</p>
+{% block content %}{% autoescape true %}
+<header class="page-head">
+  <div class="page-head-main">
+    <h1 class="page-title">Panel principal</h1>
+    <p class="page-sub">Estado de cada sitio según su último análisis.</p>
   </div>
-  <a class="btn" href="/nuevo">Nuevo escaneo</a>
-</div>
+  <div class="page-actions">
+    {% if overview | length > 1 %}<a class="btn btn-ghost" href="/comparar">{{ ui.icon("layers", "icon-sm") }} Comparar sitios</a>{% endif %}
+    <a class="btn" href="/nuevo">{{ ui.icon("plus", "icon-sm") }} Nuevo análisis</a>
+  </div>
+</header>
 
-{% if not overview %}
-  <div class="card empty">
-    <div class="empty-title">Todavía no hay escaneos registrados</div>
-    <p>Ejecuta el primer diagnóstico para establecer la línea base de un objetivo.</p>
-    <p style="margin-top:20px;"><a class="btn" href="/nuevo">Escanear un sitio</a></p>
+{% if notice %}
+  <div class="alert notice" data-tone="{{ notice.tone }}" role="status" data-notice="{{ notice.title }}">
+    {{ ui.icon("check" if notice.tone == "good" else "alert") }}
+    <div class="grow">
+      <strong>{{ notice.title }}{% if notice.host %}: {{ notice.host }}{% endif %}</strong>
+      <p>{{ notice.text }}</p>
+    </div>
+    {% if notice.restore %}
+      <form method="post" action="/objetivo/restaurar" data-submit-once>
+        <input type="hidden" name="target" value="{{ notice.target }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-ghost btn-sm">{{ ui.icon("restore", "icon-sm") }} Deshacer</button>
+      </form>
+    {% endif %}
   </div>
+{% endif %}
+
+{% if not overview and not jobs and not archived %}  <section class="panel empty">
+    {{ ui.icon("shield") }}
+    <div class="empty-title">Todavía no hay análisis registrados</div>
+    <p>Ejecuta el primer diagnóstico para establecer la línea base de un objetivo. Cada análisis guardado aparecerá aquí con su puntuación y su evolución.</p>
+    <a class="btn" href="/nuevo">{{ ui.icon("plus", "icon-sm") }} Analizar un sitio</a>
+  </section>
 {% else %}
 
-  <div class="grid grid-kpi" style="margin-bottom: 24px;">
-    <div class="stat">
-      <div class="stat-label">Objetivos monitoreados</div>
-      <div class="stat-value">{{ kpis.targets }}</div>
-      <div class="stat-foot">{{ kpis.scans }} escaneo(s) registrado(s)</div>
+  {# Postura global: puntuación promedio + distribución agregada + indicadores #}
+  <section class="panel" aria-labelledby="h-postura">
+    <h2 class="sr-only" id="h-postura">Postura general</h2>
+    <div class="verdict">
+      <div class="verdict-score">
+        {% if kpis.targets %}
+          {{ ui.ring(kpis.avg_score, ui.GRADE_TONE.get(kpis.avg_grade, 'neutral'), small=True) }}
+          <div class="grade-line">
+            <span class="small" style="font-weight: 650;">Puntuación promedio</span>
+            <span class="grade-chip" data-tone="{{ ui.GRADE_TONE.get(kpis.avg_grade, 'neutral') }}">Nota <strong>{{ kpis.avg_grade }}</strong> · {{ ui.GRADE_LEVEL.get(kpis.avg_grade, "") }}</span>
+          </div>
+        {% else %}
+          <span class="muted">Sin análisis guardados todavía</span>
+        {% endif %}
+      </div>
+      <div class="verdict-summary">
+        {% set sev_total = kpis.severity_totals.values() | sum %}
+        <p class="verdict-lead">
+          {% if not kpis.targets %}Los análisis en curso aparecerán aquí cuando terminen y se guarden.
+          {% elif kpis.severe %}{{ kpis.targets_with_severe }} de {{ kpis.targets }} objetivo(s) tienen hallazgos críticos o altos abiertos.
+          {% elif sev_total %}Ningún objetivo tiene hallazgos críticos ni altos; quedan {{ sev_total }} hallazgo(s) de menor severidad por revisar.
+          {% else %}Ningún objetivo registra hallazgos accionables en su último análisis.{% endif %}
+        </p>
+        {% if sev_total %}
+          {{ ui.sev_rows(kpis.severity_totals) }}        {% endif %}
+      </div>
     </div>
-    <div class="stat">
-      <div class="stat-label">Score promedio</div>
-      <div class="stat-value" style="color: {{ kpis.avg_color }}">{{ kpis.avg_score }}</div>
-      <div class="stat-foot">sobre 100 puntos</div>
+    <div class="kpi-strip" style="--cols: 5;">
+      <div class="kpi"><div class="kpi-value">{{ kpis.targets }}</div><div class="kpi-label">Objetivos · {{ kpis.scans }} análisis registrados</div></div>
+      <div class="kpi" data-sev="high"><div class="kpi-value" {% if kpis.severe %}data-tone="critical"{% endif %}>{{ kpis.severe }}</div><div class="kpi-label">Hallazgos críticos y altos</div></div>
+      <div class="kpi"><div class="kpi-value">{{ kpis.assets }}</div><div class="kpi-label">Activos descubiertos</div></div>
+      <div class="kpi"><div class="kpi-value">{{ kpis.reachable }}</div><div class="kpi-label">Accesibles por web</div></div>
+      <div class="kpi"><div class="kpi-value" {% if jobs_running %}data-tone="accent"{% endif %}>{{ jobs_running }}</div><div class="kpi-label">Análisis en curso</div></div>
     </div>
-    <div class="stat">
-      <div class="stat-label">Hallazgos críticos y altos</div>
-      <div class="stat-value" style="color: {{ '#d03b3b' if kpis.severe else '#0ca30c' }}">{{ kpis.severe }}</div>
-      <div class="stat-foot">abiertos en el último escaneo</div>
-    </div>
-    <div class="stat">
-      <div class="stat-label">Activos descubiertos</div>
-      <div class="stat-value">{{ kpis.assets }}</div>
-      <div class="stat-foot">{{ kpis.reachable }} accesible(s) por web</div>
-    </div>
-  </div>
+  </section>
 
-  <div class="card">
-    <h2 class="card-title">Objetivos</h2>
-    <div class="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>Objetivo</th>
-            <th>Score</th>
-            <th>Nota</th>
-            <th>Tendencia</th>
-            <th>Hallazgos por severidad</th>
-            <th>Último escaneo</th>
-          </tr>
-        </thead>
-        <tbody>
-        {% for row in overview %}
-          <tr>
-            <td><a href="/objetivo?target={{ row.target | urlencode }}">{{ row.target }}</a></td>
-            <td class="num" style="font-weight:650;">{{ row.score }}</td>
-            <td><span class="badge" style="background: {{ row.grade_color }}">{{ row.grade }}</span></td>
-            <td>
-              {% if row.spark.has_data %}
-                <svg width="{{ row.spark.width }}" height="{{ row.spark.height }}" viewBox="0 0 {{ row.spark.width }} {{ row.spark.height }}" role="img"
-                     aria-label="Tendencia del score: de {{ row.spark.min_value }} a {{ row.spark.max_value }} puntos">
-                  <polyline points="{{ row.spark.area }}" fill="{{ row.grade_color }}" fill-opacity="0.10" stroke="none"/>
-                  <polyline points="{{ row.spark.points }}" fill="none" stroke="{{ row.grade_color }}"
-                            stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-                  <circle cx="{{ row.spark.last_x }}" cy="{{ row.spark.last_y }}" r="4"
-                          fill="{{ row.grade_color }}" stroke="#131b2e" stroke-width="2"/>
-                </svg>
-              {% else %}
-                <span class="stat-foot">—</span>
-              {% endif %}
-            </td>
-            <td>
-              {% if row.segments %}
-                <div class="sev-bar" style="max-width: 260px;">
-                  {% for s in row.segments %}
-                    <div class="sev-seg" style="background: {{ s.color }}; flex: {{ s.count }}"
-                         title="{{ s.label }}: {{ s.count }}">{{ s.count }}</div>
-                  {% endfor %}
+  <div class="layout-main-side layout-dashboard section">
+    {# Objetivos #}
+    <section class="panel" aria-labelledby="h-objetivos">
+      <div class="panel-head">
+        <div><h2 class="panel-title" id="h-objetivos">Objetivos</h2>
+          <p class="small muted">Puntuación 0–100 (100 = sin penalizaciones).</p></div>
+      </div>
+      {% if overview %}
+        <div class="toolbar">
+          <div class="input-icon">{{ ui.icon("search", "icon-sm") }}
+            <label class="sr-only" for="buscar-objetivo">Buscar objetivo</label>
+            <input type="search" id="buscar-objetivo" placeholder="Buscar objetivo…" data-table-search="tabla-objetivos"></div>
+          <span class="grow"></span>
+          <label class="sr-only" for="orden-objetivos">Ordenar</label>
+          <select id="orden-objetivos" data-table-sort="tabla-objetivos">
+            <option value="score:asc">Peor puntuación primero</option>
+            <option value="date:desc">Análisis más reciente</option>
+            <option value="name:asc">Nombre (A–Z)</option>
+          </select>
+        </div>
+        <div class="table-wrap">
+          <table id="tabla-objetivos">
+            <thead>
+              <tr>
+                <th scope="col">Objetivo</th>
+                <th scope="col" class="num">Puntuación</th>
+                <th scope="col">Evolución</th>
+                <th scope="col">Hallazgos</th>
+                <th scope="col">Último análisis</th>
+                <th scope="col"><span class="sr-only">Acciones</span></th>
+              </tr>
+            </thead>
+            <tbody>
+            {% for row in overview %}
+              {% set tone = ui.GRADE_TONE.get(row.grade, 'neutral') %}
+              <tr data-score="{{ row.score }}" data-date="{{ row.scanned_at }}" data-name="{{ row.host | lower }}">
+                <td>
+                  <a class="cell-main" href="/objetivo?target={{ row.target | urlencode }}">{{ row.host }}</a>
+                  <div class="cell-sub cell-trunc" title="{{ row.target }}">{{ row.target }}</div>
+                </td>
+                <td class="num nowrap">
+                  <span class="kpi-value" data-tone="{{ tone }}" style="font-size: 18px;">{{ row.score }}</span>
+                  <span class="badge plain" data-tone="{{ tone }}" style="margin-left: 6px;">{{ row.grade }}</span>
+                </td>
+                <td>
+                  {% if row.spark.has_data %}
+                    {{ ui.spark(row.spark, tone, "Evolución de la puntuación: de " ~ row.spark.min_value ~ " a " ~ row.spark.max_value ~ " puntos") }}
+                  {% else %}<span class="muted">—</span>{% endif %}
+                </td>
+                <td style="min-width: 170px;">
+                  {% if row.segments %}
+                    <div class="sev-bar" style="max-width: 200px;" role="img" aria-label="{% for s in row.segments %}{{ s.label }}: {{ s.count }}{% if not loop.last %}, {% endif %}{% endfor %}">
+                      {% for s in row.segments %}<div class="sev-seg" data-sev="{{ s.key }}" style="flex: {{ s.count }}" title="{{ s.label }}: {{ s.count }}">{{ s.count }}</div>{% endfor %}
+                    </div>
+                    <div class="cell-sub" style="margin-top: 5px;">
+                      {% for s in row.segments %}{{ s.count }} {{ s.label | lower }}{% if not loop.last %} · {% endif %}{% endfor %}
+                    </div>
+                  {% else %}
+                    <span class="status" data-tone="good">Sin hallazgos</span>
+                  {% endif %}
+                </td>
+                <td class="muted small" style="min-width: 104px;">{{ row.scanned_human }}</td>
+                <td class="row-actions">{{ ui.delete_link(row.target, row.host) }}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+          <p class="no-results" data-table-empty="tabla-objetivos">Ningún objetivo coincide con la búsqueda.</p>
+        </div>
+      {% else %}
+        <div class="empty"><div class="empty-title">Aún no hay resultados guardados</div>
+          <p>Marca «Guardar el resultado» al iniciar un análisis para que aparezca aquí.</p></div>
+      {% endif %}
+    </section>
+
+    {# Columna lateral #}
+    <div class="grid dashboard-side" style="gap: 14px;">
+      <section class="panel" aria-labelledby="h-atencion">
+        <div class="panel-head"><h2 class="panel-title" id="h-atencion">Requieren atención</h2></div>
+        {% if attention_targets %}
+          <ul class="list">
+            {% for row in attention_targets %}
+              <li>
+                <span class="dot" data-tone="{{ 'critical' if row.counts.critical else 'serious' }}" aria-hidden="true"></span>
+                <div class="grow">
+                  <a class="cell-main truncate" style="display:block;" href="/objetivo?target={{ row.target | urlencode }}">{{ row.host }}</a>
+                  <div class="cell-sub">
+                    {% if row.counts.critical %}{{ row.counts.critical }} crítico(s){% endif %}{% if row.counts.critical and row.counts.high %} · {% endif %}{% if row.counts.high %}{{ row.counts.high }} alto(s){% endif %}
+                  </div>
                 </div>
-              {% else %}
-                <span class="badge" style="background: #0ca30c">Sin hallazgos</span>
-              {% endif %}
-            </td>
-            <td class="stat-foot">{{ row.scanned_at }}</td>
-          </tr>
-        {% endfor %}
-        </tbody>
-      </table>
-    </div>
+                <span class="muted small nowrap">{{ row.score }}/100</span>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="panel-body muted small">Ningún objetivo tiene hallazgos críticos ni altos en su último análisis.</p>
+        {% endif %}
+      </section>
 
-    <div class="sev-legend">
-      {% for key, label, color in severity_legend %}
-        <span class="sev-key"><span class="swatch" style="background: {{ color }}"></span>{{ label }}</span>
+      <section class="panel" aria-labelledby="h-actividad">
+        <div class="panel-head"><h2 class="panel-title" id="h-actividad">Actividad reciente</h2><span class="muted small">Desde que se inició el servidor</span></div>
+        {% if jobs %}
+          <ol class="timeline">
+            {% for j in jobs %}
+              <li data-tone="{{ 'accent' if j.status == 'running' else ('good' if j.status == 'done' else 'critical') }}">
+                <a class="cell-main truncate" style="display:block;" href="/escaneo/{{ j.id | urlencode }}" title="{{ j.target }}">{{ j.host }}</a>
+                <div class="cell-sub">
+                  {% if j.status == "running" %}En curso{% elif j.status == "done" %}Completado{% else %}No se pudo completar{% endif %}
+                  · {{ ui.MODE_LABEL.get(j.mode, j.mode) }} · {{ j.created_human }}
+                </div>
+              </li>
+            {% endfor %}
+          </ol>
+        {% else %}
+          <p class="panel-body muted small">Los análisis que inicies aparecerán aquí con su estado.</p>
+        {% endif %}
+      </section>
+
+      <section class="panel" aria-labelledby="h-monitoreo">
+        <div class="panel-head"><h2 class="panel-title" id="h-monitoreo">Monitoreo programado</h2></div>
+        {% if monitors %}
+          <ul class="list">
+            {% for m in monitors %}
+              <li>
+                <span class="status" data-tone="{{ 'good' if m.active else 'neutral' }}"><span class="sr-only">{{ "Activo" if m.active else "Inactivo" }}</span></span>
+                <div class="grow">
+                  <div class="cell-main truncate" title="{{ m.target }}">{{ m.target }}</div>
+                  <div class="cell-sub">{{ ui.SCHEDULE_LABEL.get(m.schedule, m.schedule) }} · {{ ui.MODE_LABEL.get(m.mode, m.mode) }} · módulos: {{ m.modules }}</div>
+                  <div class="cell-sub">Último: {{ m.last_run_at[:16] | replace("T", " ") if m.last_run_at else "nunca" }}</div>
+                </div>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="panel-body muted small">No hay monitores programados. Se configuran desde la línea de comandos con <code>idata-sentinel monitor add</code>.</p>
+        {% endif %}
+      </section>
+    </div>
+  </div>
+
+  {# Objetivos eliminados del panel: conservan todo su historial y se pueden restaurar #}
+  {% if archived %}
+  <details class="panel section archived" id="eliminados">
+    <summary class="panel-head">
+      <div><h2 class="panel-title">Objetivos eliminados ({{ archived | length }})</h2>
+        <p class="small muted">Ocultos del panel. Sus análisis, hallazgos y evidencias siguen guardados.</p></div>
+      {{ ui.icon("chevron", "icon-sm chev") }}
+    </summary>
+    <ul class="list">
+      {% for a in archived %}
+        <li>
+          {{ ui.icon("trash", "icon-sm muted") }}
+          <div class="grow">
+            <a class="cell-main truncate" style="display:block;" href="/objetivo?target={{ a.target | urlencode }}" title="{{ a.target }}">{{ a.host }}</a>
+            <div class="cell-sub">Eliminado del panel el {{ a.archived_human }}</div>
+          </div>
+          <form method="post" action="/objetivo/restaurar" data-submit-once>
+            <input type="hidden" name="target" value="{{ a.target }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn btn-ghost btn-sm">{{ ui.icon("restore", "icon-sm") }} Restaurar</button>
+          </form>
+        </li>
       {% endfor %}
-    </div>
-  </div>
-
-  {% if monitors %}
-  <div class="card">
-    <h2 class="card-title">Monitoreo programado</h2>
-    <div class="table-scroll">
-      <table>
-        <thead>
-          <tr><th>Objetivo</th><th>Cadencia</th><th>Modo</th><th>Módulos</th><th>Último re-escaneo</th><th>Estado</th></tr>
-        </thead>
-        <tbody>
-        {% for m in monitors %}
-          <tr>
-            <td>{{ m.target }}</td>
-            <td>{{ m.schedule }}</td>
-            <td>{{ m.mode }}</td>
-            <td class="mono">{{ m.modules }}</td>
-            <td class="stat-foot">{{ m.last_run_at or "nunca" }}</td>
-            <td>
-              <span class="badge" style="background: {{ '#0ca30c' if m.active else '#898781' }}">
-                {{ "Activo" if m.active else "Inactivo" }}
-              </span>
-            </td>
-          </tr>
-        {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
+    </ul>
+  </details>
   {% endif %}
 
 {% endif %}
-{% endblock %}
+{% endautoescape %}{% endblock %}

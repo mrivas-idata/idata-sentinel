@@ -1,223 +1,715 @@
 {% extends "base.html.jinja2" %}
-{% block title %}{{ target }} — IDATA Sentinel{% endblock %}
-{% block legal_basis %}{{ "un escaneo autorizado y registrado por el cliente" if mode == "audit" else "información pública observada de forma pasiva" }}{% endblock %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}{% autoescape true %}{{ host }} — Informe — IDATA Sentinel{% endautoescape %}{% endblock %}
+{% block crumbs %}{% autoescape true %}<li><a href="/">Panel principal</a></li><li>Informe de diagnóstico</li><li aria-current="page" title="{{ target }}">{{ host }}</li>{% endautoescape %}{% endblock %}
+{% block topbar_actions %}{% autoescape true %}
+{% if record is defined and record %}
+  {% set vq = "&version=" ~ record.id %}
+  <details class="menu menu-report">
+    <summary class="btn btn-ghost" title="Generar un informe para imprimir o guardar como PDF">{{ ui.icon("file", "icon-sm") }}<span class="btn-label">Descargar informe</span></summary>
+    <div class="menu-panel">
+      <div class="menu-title">Informe de esta versión</div>
+      <a class="menu-item" href="/objetivo/informe?target={{ target | urlencode }}{{ vq }}&tipo=ejecutivo">{{ ui.icon("file", "icon-sm") }}<span><b>Ejecutivo</b><small>Resumen, puntuación y prioridades de corrección</small></span></a>
+      <a class="menu-item" href="/objetivo/informe?target={{ target | urlencode }}{{ vq }}&tipo=detallado">{{ ui.icon("layers", "icon-sm") }}<span><b>Detallado</b><small>Todos los hallazgos con impacto, solución y evidencia</small></span></a>
+      {% if previous_version %}
+      <a class="menu-item" href="/objetivo/informe?target={{ target | urlencode }}{{ vq }}&tipo=ejecutivo&historial=1">{{ ui.icon("history", "icon-sm") }}<span><b>Ejecutivo con comparación</b><small>Incluye los cambios respecto de la versión anterior</small></span></a>
+      {% endif %}
+      <p class="menu-empty">Se abre una vista lista para imprimir. Usa «Imprimir / Guardar PDF»{% if pdf_available %} o «Descargar PDF»{% endif %}.</p>
+    </div>
+  </details>
+  {% if versions | length > 1 %}<a class="btn btn-ghost" href="/objetivo/historial?target={{ target | urlencode }}" title="Versiones y evolución de este sitio">{{ ui.icon("history", "icon-sm") }}<span class="btn-label">Ver historial</span></a>{% endif %}
+  <a class="btn btn-ghost" href="/nuevo?target={{ target | urlencode }}" title="Crear una nueva versión con un análisis actualizado">{{ ui.icon("refresh", "icon-sm") }}<span class="btn-label">Volver a analizar</span></a>
+{% else %}
+<button class="btn btn-ghost" type="button" data-print title="Imprimir o guardar como PDF">{{ ui.icon("print", "icon-sm") }}<span class="btn-label">Imprimir</span></button>
+{% endif %}
+<a class="btn btn-ghost" href="{{ json_url }}" title="Descargar los datos del informe en formato JSON">{{ ui.icon("download", "icon-sm") }}<span class="btn-label">Datos (JSON)</span></a>
+{% if can_archive and not archived %}{{ ui.delete_link(target, host) }}{% endif %}
+{% endautoescape %}{% endblock %}
+{% block legal_basis %}{{ "un análisis autorizado y registrado por el cliente" if mode == "audit" else "información pública observada de forma pasiva" }}{% endblock %}
 
-{% block content %}
-<div class="topbar">
-  <div>
-    <h1 class="page-title">{{ target }}</h1>
-    <p class="page-sub">{{ mode_label }} · {{ scanned_at }}</p>
-  </div>
-  <div class="chip-row">
-    <a class="btn btn-ghost" href="/api/objetivo?target={{ target | urlencode }}">JSON</a>
-    <a class="btn" href="/nuevo">Nuevo escaneo</a>
-  </div>
-</div>
+{% block content %}{% autoescape true %}
 
-<!-- Hero: el único número protagonista de la vista -->
-<div class="grid grid-hero" style="margin-bottom: 24px;">
-  <div class="card">
-    <h2 class="card-title">Score de riesgo</h2>
+{#- Nivel 2 de lectura: datos técnicos de un hallazgo individual. -#}
+{% macro tech_details(f) -%}
+<details class="tech">
+  <summary>{{ ui.icon("code", "icon-sm") }} Ver información técnica {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+  <div class="tech-body">
+    <dl class="kv">
+      <dt>Título técnico</dt><dd>{{ f.title }}</dd>
+      <dt>Identificador</dt><dd><code>{{ f.id }}</code> <button type="button" class="copy-btn" data-copy="{{ f.id }}">Copiar</button></dd>
+      <dt>Módulo</dt><dd>{{ ui.MODULE_LABEL.get(f.module, f.module) }}</dd>
+      <dt>Categoría</dt><dd>{{ ui.category(f.category) }}</dd>
+      <dt>Estado</dt><dd>{{ ui.STATUS_LABEL.get(f.status, f.status) }}</dd>
+      <dt>Probabilidad</dt><dd>{{ ui.LIKELIHOOD_LABEL.get(f.likelihood, f.likelihood) }}</dd>
+      {% if f.confidence %}<dt>Confianza de la detección</dt><dd>{{ ui.CONFIDENCE_LABEL.get(f.confidence, f.confidence) }}</dd>{% endif %}
+      {% if f.verification_status %}<dt>Verificación</dt><dd>{{ ui.VERIFICATION_LABEL.get(f.verification_status, f.verification_status) }}</dd>{% endif %}
+    </dl>
+    {% if f.evidence %}
+      <div><div class="eyebrow" style="margin-bottom: 6px;">Evidencia observada</div><pre class="code">{{ f.evidence }}</pre></div>
+    {% endif %}
+    {% if f.references %}
+      <div><div class="eyebrow" style="margin-bottom: 6px;">Referencias</div>
+        <ul class="refs">
+          {% for r in f.references %}
+            <li>{% if r is string and (r.startswith("https://") or r.startswith("http://")) %}<a href="{{ r }}" rel="noopener noreferrer" target="_blank">{{ r }}</a>{% else %}<code>{{ r }}</code>{% endif %}</li>
+          {% endfor %}
+        </ul></div>
+    {% endif %}
+  </div>
+</details>
+{%- endmacro %}
+
+{% macro glossary_block(terms) -%}
+{% if terms %}
+<details class="tech">
+  <summary>{{ ui.icon("question", "icon-sm") }} Términos técnicos de este hallazgo ({{ terms | length }}) {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+  <div class="tech-body"><dl class="glossary">
+    {% for term, meaning in terms %}{% set gk = glossary_key(term) %}
+      <div><dt>{% if gk %}{{ ui.term(gk, term) }}{% else %}{{ term }}{% endif %}</dt><dd>{{ meaning }}</dd></div>{% endfor %}
+  </dl></div>
+</details>
+{% endif %}
+{%- endmacro %}
+
+{% set grade_tone = ui.GRADE_TONE.get(grade, "neutral") %}
+
+{# ============ A. Encabezado ============ #}
+<header class="page-head" style="margin-bottom: 14px;">
+  <div class="page-head-main">
+    <h1 class="page-title">{{ host }}</h1>
+    {% if show_full_url %}<div class="url-line" title="Dirección analizada">{{ target }}</div>{% endif %}
+    <div class="meta-row">
+      <span class="status" data-tone="good">Análisis completado</span><span class="sep"></span>
+      <span>{{ scanned_human }}</span><span class="sep"></span>
+      <span>{{ mode_label }}</span>
+      {% if version_number is defined and version_number %}<span class="sep"></span><span class="tag" title="Cada análisis guardado es una versión del sitio">Versión {{ version_number }} de {{ versions | length }}</span>{% endif %}
+      {% if scan_ref %}<span class="sep"></span><span class="muted">Referencia {{ scan_ref }}</span>{% endif %}
+    </div>
+  </div>
+</header>
+
+{% if is_latest is defined and not is_latest %}
+  <div class="alert" data-tone="sky" role="note" style="margin-bottom: 14px;">
+    {{ ui.icon("history") }}
+    <div class="grow"><strong>Estás viendo una versión anterior ({{ scanned_human }}).</strong>
+      <p>Sus hallazgos y evidencias se conservan tal como se registraron.</p></div>
+    <a class="btn btn-ghost btn-sm" href="/objetivo?target={{ target | urlencode }}">Ver la versión más reciente</a>
+  </div>
+{% endif %}
+
+<nav class="subnav" aria-label="Secciones del informe">
+  <div class="subnav-inner" data-scrollspy>
+    <a href="#resumen">Resumen</a>
+    {% if history_rows is defined %}<a href="#historial">Historial <span class="count">{{ versions | length }}</span></a>{% endif %}
+    <a href="#puntuacion">Puntuación</a>
+    <a href="#ley-21719">Ley 21.719</a>
+    <a href="#hallazgos">Hallazgos <span class="count">{{ total_findings }}</span></a>
+    <a href="#evidencias">Evidencias técnicas</a>
+    <a href="#limitaciones">Alcance y limitaciones</a>
+  </div>
+</nav>
+
+{% if archived %}
+  <div class="alert" data-tone="neutral" role="note" style="margin-top: 16px;">
+    {{ ui.icon("trash") }}
+    <div class="grow"><strong>Este objetivo está eliminado del panel.</strong>
+      <p>Su historial se conserva y sigue disponible aquí. Restáuralo para que vuelva a aparecer en el panel principal y en el menú lateral.</p></div>
+    <form method="post" action="/objetivo/restaurar" data-submit-once>
+      <input type="hidden" name="target" value="{{ target }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-ghost btn-sm">{{ ui.icon("restore", "icon-sm") }} Restaurar</button>
+    </form>
+  </div>
+{% endif %}
+
+{% if coverage_notice %}
+  <div class="alert" data-tone="warn" role="note" style="margin-top: 16px;">
+    {{ ui.icon("alert") }}<div><strong>{{ coverage_notice.title }}</strong><p>{{ coverage_notice.finding }}</p></div>
+  </div>
+{% endif %}
+
+{# ============ B. Resumen: nota, significado y qué revisar primero ============ #}
+{% set p = personal if explained is defined else none %}
+<section class="section panel" id="resumen" aria-labelledby="h-resumen" style="margin-top: 18px;">
+  <div class="hero">
     <div class="hero-score">
-      <span class="hero-value" style="color: {{ grade_color }}">{{ score }}</span>
-      <span class="hero-max">/ 100</span>
-      <span class="hero-grade" style="background: {{ grade_color }}; color: #0a0f1c;">{{ grade }}</span>
+      {{ ui.ring(score, grade_tone) }}
+      <span class="grade-chip" data-tone="{{ grade_tone }}">Nota <strong>{{ grade }}</strong> · {{ ui.GRADE_LEVEL.get(grade, "") }}</span>
+      <p class="meaning">{{ ui.GRADE_MEANING.get(grade, "") }}</p>
     </div>
-    <div class="meter">
-      <div class="meter-fill" style="width: {{ score }}%; background: {{ grade_color }}"></div>
+
+    <div class="hero-meaning">
+      <h2 class="eyebrow" id="h-resumen">Resumen del análisis</h2>
+      <p class="verdict-lead">
+        {% if total_findings %}{{ ui.sev_sentence(severity_counts) }}
+        {% else %}El análisis no detectó hallazgos que requieran acción.{% endif %}
+      </p>
+      <dl class="hero-sub">
+        <div class="mini-stat"><dt>Puntuación técnica</dt><dd data-tone="{{ grade_tone }}">{{ score }}<small>/100 · {{ grade }}</small></dd></div>
+        {% if stored_score is defined and (stored_score[0] != score or stored_score[1] != grade) %}
+        <div class="mini-stat" title="Puntuación guardada en el historial cuando se hizo la inspección. No se modifica."><dt>Registrada al inspeccionar</dt><dd>{{ stored_score[0] }}<small>/100 · {{ stored_score[1] }}</small></dd></div>
+        {% endif %}
+        {% if p and p.score is not none %}
+        <div class="mini-stat" data-kind="personal" title="Pondera cada aspecto según tus prioridades. No cambia la severidad de ningún hallazgo."><dt>Puntuación personalizada</dt>
+          <dd data-tone="{{ ui.GRADE_TONE.get(p.grade, 'neutral') }}">{{ p.score }}<small>/100 · {{ p.grade }}</small></dd></div>
+        {% endif %}
+        {% if trend and trend.points | length > 1 %}
+        <div class="mini-stat"><dt>Cambio vs. análisis anterior</dt>
+          <dd data-tone="{{ 'good' if trend.delta > 0 else ('critical' if trend.delta < 0 else 'neutral') }}">{{ "+" if trend.delta > 0 else "" }}{{ trend.delta }}<small>pts.</small></dd></div>
+        {% endif %}
+        <div class="mini-stat"><dt>Hallazgos</dt><dd>{{ total_findings }}{% if worst_severity %}<small>el más grave: {{ ui.SEV_LABEL[worst_severity] | lower }}</small>{% endif %}</dd></div>
+      </dl>
+      {% if total_findings %}{% set areas = module_summaries | selectattr("finding_count") | list %}
+        {% if areas %}<p class="small muted">Áreas con hallazgos: {% for m in areas %}{{ m.label | lower }} ({{ m.finding_count }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+      {% else %}<p class="small muted">Describe solo lo observable en ese momento; no garantiza ausencia de vulnerabilidades.</p>{% endif %}
     </div>
-    <div class="meter-scale"><span>0</span><span>50</span><span>100</span></div>
-    <p class="stat-foot" style="margin-top: 14px;">
-      Severidad × probabilidad de cada hallazgo. Los hallazgos informativos y los "no evaluables" no penalizan.
-    </p>
+
+    <div class="hero-actions">
+      <h3 class="eyebrow">Revisar primero</h3>
+      {% if explained is defined and explained.fix_first %}
+        <ol class="priority-list">
+          {% for f in explained.fix_first[:3] %}
+            <li><a href="#{{ f.anchor }}" data-open-finding="{{ f.anchor }}" title="Puntuación técnica estimada si lo corriges: {{ f.after }}">
+              {{ ui.sev_badge(f.severity) }}<span class="pl-title">{{ f.title }}</span>
+              <span class="gain" data-tone="{{ 'good' if f.gain > 0 else 'neutral' }}">{{ "+" ~ f.gain ~ " pts" if f.gain > 0 else "±0" }}</span></a></li>
+          {% endfor %}
+        </ol>
+        {% if explained.fix_first | length > 1 %}
+          <p class="small muted">Corregir {{ "estos" if explained.fix_first | length >= 3 else "ambos" }} llevaría la nota técnica de <strong>{{ p.technical }}</strong> a <strong>{{ explained.fix_top3_after }}</strong>.</p>
+        {% endif %}
+      {% elif attention %}
+        <ol class="priority-list">
+          {% for g in attention[:3] %}
+            <li><a href="#{{ g.anchor }}" data-open-finding="{{ g.anchor }}">
+              {{ ui.sev_badge(g.severity) }}
+              <span class="pl-title">{{ g.plain.title if g.plain else g.title }}{% if g.count > 1 %} <span class="muted">(×{{ g.count }})</span>{% endif %}</span>
+              <span class="go">Revisar solución →</span></a></li>
+          {% endfor %}
+        </ol>
+      {% else %}
+        <div class="empty compact">{{ ui.icon("check") }}<div>No hay correcciones pendientes.</div></div>
+      {% endif %}
+      {% if total_findings %}<a class="btn btn-sm" href="#hallazgos" data-filter-link="all">Ver los {{ total_findings }} hallazgos</a>{% endif %}
+    </div>
   </div>
 
-  <div class="card">
-    <h2 class="card-title">Distribución de hallazgos</h2>
-    {% if segments %}
-      <div class="sev-bar">
-        {% for s in segments %}
-          <div class="sev-seg" style="background: {{ s.color }}; flex: {{ s.count }}"
-               title="{{ s.label }}: {{ s.count }} ({{ s.percent }}%)">{{ s.count }}</div>
+  {# Indicadores secundarios: puntaje por módulo y superficie #}
+  <dl class="module-strip">
+    {% for m in module_summaries if m.evaluated %}
+      <div><dt>{{ m.label }}</dt><dd data-tone="{{ ui.GRADE_TONE.get(grade_of(m.score), 'neutral') }}">{{ m.score }}<small>/100 · {{ m.finding_count }} hallazgo(s)</small></dd></div>
+    {% endfor %}
+    {% if surface_map %}
+      <div><dt>Activos inventariados</dt><dd>{{ surface_map.totals.discovered }}<small>{{ surface_map.totals.reachable }} accesibles</small></dd></div>
+      <div><dt>Sobre HTTPS</dt><dd data-tone="{{ 'good' if surface_map.totals.https == surface_map.totals.reachable else 'warn' }}">{{ surface_map.totals.https }}<small>de {{ surface_map.totals.reachable }}</small></dd></div>
+    {% endif %}
+  </dl>
+  {% set skipped = module_summaries | rejectattr("evaluated") | map(attribute="label") | list %}
+  {% if skipped %}
+    <p class="small muted" style="padding: 0 18px 14px;">No evaluados en este análisis: {{ skipped | join(", ") | lower }}.</p>
+  {% endif %}
+</section>
+
+{# ============ B2. Historial resumido: cambios recientes, evolución e inspecciones ============ #}
+{% if history_rows is defined %}
+<section class="section" id="historial" aria-labelledby="h-historial">
+  <div class="section-head">
+    <div>
+      <h2 class="section-title" id="h-historial">Historial de inspecciones</h2>
+      <p class="section-sub">{{ versions | length }} inspección(es) guardada(s) de este sitio. Cada una conserva sus resultados originales.</p>
+    </div>
+    <a class="btn btn-ghost btn-sm" href="/objetivo/historial?target={{ target | urlencode }}">{{ ui.icon("history", "icon-sm") }} Ver historial completo</a>
+  </div>
+  <div class="panel hist-summary">
+    <div class="hist-recent">
+      <h3 class="hist-h3">Cambios recientes</h3>
+      {% if recent_changes %}{% set c = recent_changes %}
+        <p class="small">Respecto a la versión {{ c.from }}: la puntuación registrada
+          {% if c.delta > 0 %}<strong class="score-delta" data-trend="up">subió {{ c.delta }} pts</strong>{% elif c.delta < 0 %}<strong class="score-delta" data-trend="down">bajó {{ c.delta | abs }} pts</strong>{% else %}<strong>no cambió</strong>{% endif %}.</p>
+        <ul class="change-sym">
+          <li><span class="sym" data-sym="new" aria-hidden="true">+</span><span><strong>{{ c.new | length }}</strong> nuevo(s){% if c.new %}: {{ c.new[:2] | join("; ") }}{% if c.new | length > 2 %}…{% endif %}{% endif %}</span></li>
+          <li><span class="sym" data-sym="solved" aria-hidden="true">✓</span><span><strong>{{ c.resolved | length }}</strong> solucionado(s){% if c.resolved %}: {{ c.resolved[:2] | join("; ") }}{% if c.resolved | length > 2 %}…{% endif %}{% endif %}</span></li>
+          {% if c.not_observed %}<li><span class="sym" data-sym="pending" aria-hidden="true">?</span><span><strong>{{ c.not_observed }}</strong> no observado(s): pendiente(s) de verificación</span></li>{% endif %}
+          <li><span class="sym" data-sym="same" aria-hidden="true">=</span><span><strong>{{ c.persisting }}</strong> persisten{% if c.worsened %} · {{ c.worsened }} empeoraron{% endif %}{% if c.improved %} · {{ c.improved }} mejoraron{% endif %}</span></li>
+        </ul>
+        {% if not c.same_scope %}<p class="small hist-warn">{{ ui.icon("info", "icon-sm") }} La inspección anterior usó otro alcance: compara con cautela.</p>{% endif %}
+        <a class="btn btn-ghost btn-sm" href="/objetivo/versiones?target={{ target | urlencode }}&desde={{ c.from_id }}&hasta={{ record.id }}">{{ ui.icon("compare", "icon-sm") }} Qué cambió en detalle</a>
+      {% else %}
+        <p class="small">Esta es la primera inspección registrada de este sitio: todavía no hay datos anteriores para comparar. La próxima auditoría se agregará al historial sin reemplazar esta.</p>
+      {% endif %}
+    </div>
+    <div class="hist-recent">
+      <h3 class="hist-h3">Evolución</h3>
+      {% if history_chart %}<div class="hist-mini-chart">{{ ui.evolution(history_chart) }}</div>
+      {% else %}<p class="small muted">Se necesitan al menos dos inspecciones para dibujar la evolución.</p>{% endif %}
+      <ol class="hist-mini-list">
+        {% for v in history_rows %}
+          <li {% if v.id == record.id %}aria-current="true"{% endif %}>
+            <a href="/objetivo?target={{ target | urlencode }}&version={{ v.id }}"><strong>v{{ v.number }}</strong> <span class="muted small">{{ v.scanned_human }}</span></a>
+            <span class="grade-chip" data-tone="{{ ui.GRADE_TONE.get(v.grade, 'neutral') }}">{{ v.score }} · <strong>{{ v.grade }}</strong></span>
+          </li>
         {% endfor %}
+      </ol>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{# ============ C. Puntuación explicada ============ #}
+{% if explained is defined %}
+<section class="section" id="puntuacion" aria-labelledby="h-puntuacion">
+  <div class="section-head">
+    <div>
+      <h2 class="section-title" id="h-puntuacion">¿Qué influye en tu puntuación?</h2>
+      <p class="section-sub">Qué resta puntos y en qué se diferencian la evaluación técnica y la personalizada.</p>
+    </div>
+    {{ ui.help_button("resultados", "Cómo leer la puntuación") }}
+  </div>
+
+  <div class="insight-grid">
+    <article class="panel chart-card">
+      <div class="panel-head"><h3 class="panel-title">Hallazgos por severidad</h3><span class="muted small">cantidad</span></div>
+      <div class="panel-body">
+        {{ ui.sev_rows(severity_counts, link=True) }}
+        <p class="chart-foot">{{ ui.sev_sentence(severity_counts) }}</p>
       </div>
-      <div class="sev-legend">
-        {% for s in segments %}
-          <span class="sev-key"><span class="swatch" style="background: {{ s.color }}"></span>{{ s.label }} <b>{{ s.count }}</b></span>
-        {% endfor %}
+    </article>
+
+    <article class="panel chart-card">
+      <div class="panel-head"><h3 class="panel-title">Puntos perdidos por aspecto</h3><span class="muted small">puntos</span></div>
+      <div class="panel-body">
+        {% if explained.aspect_bars %}
+          <div class="hbars">
+          {% for a in explained.aspect_bars[:5] %}
+            {{ ui.hbar(a.label, a.points, "critical" if loop.first else "serious", " pts", explained.aspect_bars[0].points,
+                       a.findings ~ " hallazgo(s) · " ~ a.pct ~ "% de lo restado · prioridad " ~ a.level_label | lower) }}
+          {% endfor %}
+          </div>
+          {% set top = explained.aspect_bars[0] %}
+          <p class="chart-foot"><strong>{{ top.label }}</strong> concentra el {{ top.pct }}% de los puntos restados.
+            {% if p.technical_cap[1] %}Con hallazgos {{ ui.SEV_LABEL[p.technical_cap[1]] | lower }}s la nota técnica no supera {{ p.technical_cap[0] }}.{% endif %}</p>
+        {% else %}
+          <div class="empty compact">{{ ui.icon("check") }}<div>Ningún aspecto resta puntos en este análisis.</div></div>
+        {% endif %}
       </div>
-      <p class="stat-foot" style="margin-top: 14px;">{{ total_findings }} hallazgo(s) accionable(s) en total.</p>
+    </article>
+
+    <article class="panel chart-card">
+      <div class="panel-head"><h3 class="panel-title">Técnica vs. personalizada</h3></div>
+      <div class="panel-body">
+        <dl class="hero-sub">
+          <div class="mini-stat"><dt>Técnica</dt><dd data-tone="{{ ui.GRADE_TONE.get(p.technical_grade, 'neutral') }}">{{ p.technical }}<small>/100 · {{ p.technical_grade }}</small></dd></div>
+          <div class="mini-stat" data-kind="personal"><dt>Personalizada</dt>
+            <dd data-tone="{{ ui.GRADE_TONE.get(p.grade, 'neutral') if p.grade else 'neutral' }}">{{ p.score if p.score is not none else "—" }}{% if p.score is not none %}<small>/100 · {{ p.grade }}</small>{% endif %}</dd></div>
+        </dl>
+        <p class="small" style="margin-top: 10px;">
+          {% if p.score is none %}Marcaste todos los aspectos como «No prioritaria»: no hay base para una puntuación personalizada.
+          {% elif p.delta == 0 %}Coinciden{% if p.all_default %}: todas tus prioridades están en «Media»{% else %}: tus prioridades no cambian este resultado{% endif %}.
+          {% else %}La personalizada es <strong>{{ p.delta | abs }} pts {{ "más alta" if p.delta > 0 else "más baja" }}</strong>: {{ "tus prioridades restan peso a los aspectos con más hallazgos." if p.delta > 0 else "tus prioridades dan más peso a aspectos con hallazgos." }}{% endif %}
+        </p>
+        <p class="small muted">La técnica es la nota oficial; la personalizada no cambia la severidad de ningún hallazgo.</p>
+        <p class="chart-foot small">
+          {% if priorities_snapshot %}Prioridades registradas por este análisis ({{ priorities_snapshot.saved_at[:10] }}).
+          {% else %}Análisis anterior al registro de prioridades: se usa tu configuración actual.{% endif %}
+          {% if personal_current %}Con tu configuración actual: {{ personal_current.score if personal_current.score is not none else "—" }}/100.{% endif %}
+          <a href="/prioridades?vista={{ target | urlencode }}">Configurar prioridades →</a></p>
+      </div>
+    </article>
+  </div>
+
+  <details class="panel explain-more">
+    <summary>{{ ui.icon("info", "icon-sm") }} Cómo se calcula cada puntuación {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+    <div class="panel-body grid grid-2">
+      <div>
+        <h4>Evaluación técnica</h4>
+        <ul class="bullets small">
+          {% set r = score_rules %}
+          <li>Parte de 100. Cada problema o advertencia resta según su {{ ui.term("severidad", "severidad") }}
+            ({% for k in ["critical", "high", "medium", "low"] %}{{ ui.SEV_LABEL[k] | lower }} {{ r.weights[k] }}{% if not loop.last %}, {% endif %}{% endfor %} puntos) y su probabilidad.</li>
+          <li>Retorno decreciente: dentro de una misma severidad, cada hallazgo adicional resta un poco menos (factor {{ r.decay }}).</li>
+          <li>Tope por severidad: {% for k, cap in r.caps.items() %}con un hallazgo {{ ui.SEV_LABEL[k] | lower }} la nota no supera {{ cap }}{% if not loop.last %}; {% endif %}{% endfor %}.</li>
+          <li>Notas: A ≥ 90 · B ≥ 80 · C ≥ 70 · D ≥ 60 · F &lt; 60. No es una garantía de seguridad ni una certificación legal.</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Evaluación personalizada</h4>
+        <ul class="bullets small">
+          <li>Usa la misma fórmula, pero multiplica el peso de cada hallazgo según la {{ ui.term("prioridad", "prioridad") }} de su aspecto:
+            {% for key, label, factor in r.levels %}{{ label }} ×{{ ("%g" | format(factor)) | replace(".", ",") }}{% if not loop.last %} · {% endif %}{% endfor %}.</li>
+          <li>El tope por severidad solo se aplica a aspectos con prioridad Media o superior.</li>
+          <li>Con todos los aspectos en «Media» coincide exactamente con la técnica.</li>
+          <li>La severidad de los hallazgos nunca cambia y ninguno se oculta.</li>
+        </ul>
+      </div>
+    </div>
+  </details>
+</section>
+{% endif %}
+
+{# ============ D. Ley 21.719 ============ #}
+<section class="section" id="ley-21719" aria-labelledby="h-ley">
+  <div class="section-head">
+    <div>
+      <h2 class="section-title" id="h-ley">Cumplimiento Ley 21.719</h2>
+      <p class="section-sub">Señales técnicas asociadas a cada principio de protección de datos personales. No es una calificación legal.</p>
+    </div>
+    {% if compliance %}
+      <div style="display:flex; gap: 6px; flex-wrap: wrap;">
+        <span class="badge" data-tone="critical">{{ compliance.totals.with_gaps }} con brecha</span>
+        <span class="badge" data-tone="warn">{{ compliance.totals.with_observations }} con observaciones</span>
+        <span class="badge" data-tone="good">{{ compliance.totals.clean }} sin hallazgos</span>
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="principles">
+    {% if compliance %}
+      {% for p in compliance.principles %}
+        <article class="principle" data-status="{{ p.status }}">
+          <div class="principle-top">
+            <span class="badge" data-tone="{{ ui.PRINCIPLE_TONE.get(p.status, 'neutral') }}" style="justify-self: start;">{{ ui.PRINCIPLE_STATUS.get(p.status, p.status) }}</span>
+            <h3 class="principle-name">{{ p.label }}</h3>
+            <p>{{ p.description }}</p>
+          </div>
+          {% if p.findings %}
+            <details>
+              <summary>{{ ui.icon("eye", "icon-sm") }} Ver {{ p.gap_count }} evidencia(s) {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+              <ul>
+                {% for f in p.findings %}
+                  <li>{{ ui.sev_badge(f.severity) }}
+                    {% if anchor_by_id.get(f.id) %}<a href="#{{ anchor_by_id[f.id] }}" data-open-finding="{{ anchor_by_id[f.id] }}">{{ f.title }}</a>{% else %}<span>{{ f.title }}</span>{% endif %}</li>
+                {% endfor %}
+              </ul>
+            </details>
+          {% else %}
+            <div class="principle-foot">Sin señales asociadas en este análisis</div>
+          {% endif %}
+        </article>
+      {% endfor %}
     {% else %}
-      <p style="color: var(--good); font-weight: 600;">Sin hallazgos accionables en este escaneo.</p>
+      <article class="principle" data-status="no_evaluado">
+        <div class="principle-top">
+          <span class="badge" data-tone="neutral" style="justify-self: start;">{{ ui.PRINCIPLE_STATUS.no_evaluado }}</span>
+          <h3 class="principle-name">Principios de la Ley 21.719</h3>
+          <p>El módulo de datos personales no se ejecutó en este análisis. Inicia uno con «Todos los módulos» o «Datos personales» para obtener esta evaluación.</p>
+        </div>
+      </article>
+    {% endif %}
+  </div>
+  {% if compliance %}
+    <p class="small muted" style="margin-top: 10px;">{{ compliance.disclaimer }} «Sin hallazgos» significa que el análisis automático no detectó señales asociadas; no equivale a cumplimiento legal.</p>
+  {% endif %}
+</section>
+
+{# ============ E. Hallazgos: lista + panel de detalle ============ #}
+<section class="section" id="hallazgos" aria-labelledby="h-hallazgos">
+  <div class="section-head">
+    <div>
+      <h2 class="section-title" id="h-hallazgos">Hallazgos priorizados</h2>
+      <p class="section-sub">Ordenados de más a menos grave. Abre cada uno para ver qué significa, por qué importa y cómo solucionarlo.</p>
+    </div>
+    {{ ui.help_button("hallazgos", "Cómo interpretar los hallazgos") }}
+  </div>
+
+  <div class="panel">
+    {% if finding_groups %}
+      <div class="toolbar">
+        <div class="filters" role="group" aria-label="Filtrar por severidad">
+          <button type="button" class="filter" data-sev="all" data-filter-sev="all" aria-pressed="true">Todos <span class="count">{{ total_findings }}</span></button>
+          {% for k in ui.SEV_KEYS %}
+            <button type="button" class="filter" data-sev="{{ k }}" data-filter-sev="{{ k }}" aria-pressed="false"
+                    {% if not severity_counts.get(k) %}disabled{% endif %}>{{ ui.SEV_PLURAL[k] }} <span class="count">{{ severity_counts.get(k, 0) }}</span></button>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="toolbar">
+        <div class="input-icon">{{ ui.icon("search", "icon-sm") }}
+          <label class="sr-only" for="buscar-hallazgo">Buscar hallazgo</label>
+          <input type="search" id="buscar-hallazgo" placeholder="Buscar por título, categoría o identificador…" data-filter-text></div>
+        {% if categories | length > 1 %}
+          <label class="sr-only" for="filtro-categoria">Categoría</label>
+          <select id="filtro-categoria" data-filter-cat>
+            <option value="">Todas las categorías</option>
+            {% for c in categories %}<option value="{{ c }}">{{ ui.category(c) }}</option>{% endfor %}
+          </select>
+        {% endif %}
+        {% if aspect_options is defined and aspect_options | length > 1 %}
+          <label class="sr-only" for="filtro-aspecto">Aspecto</label>
+          <select id="filtro-aspecto" data-filter-aspect>
+            <option value="">Todos los aspectos</option>
+            {% for key, label in aspect_options %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+          </select>
+        {% endif %}
+        <span class="grow"></span>
+        <span class="muted small"><span data-findings-visible>{{ total_findings }}</span> de {{ total_findings }} visibles</span>
+      </div>
+
+      <div class="findings-layout">
+        <div class="findings" data-findings>
+          {% for g in finding_groups %}
+            {% set f0 = g["items"][0] %}
+            {% set pl = g.plain %}
+            {% set what = pl.what if pl else (f0.finding if g.count == 1 else (g.shared_impact or f0.finding)) %}
+            {% set why = pl.why if pl else (f0.business_impact if g.count == 1 else g.shared_impact) %}
+            {% set fix = f0.recommendation if g.count == 1 else g.shared_recommendation %}
+            <details class="finding" id="{{ g.anchor }}" data-sev="{{ g.severity }}" data-cat="{{ g.category }}" data-count="{{ g.count }}" data-aspect="{{ g.aspect_key }}"
+                     data-search="{{ (g.title ~ ' ' ~ (pl.title if pl else '') ~ ' ' ~ (pl.tech if pl else '') ~ ' ' ~ g.base_id ~ ' ' ~ g.category ~ ' ' ~ ui.category(g.category) ~ ' ' ~ (g['items'] | map(attribute='title') | join(' '))) | lower }}">
+              <summary>
+                {{ ui.sev_badge(g.severity) }}
+                <div style="min-width: 0;">
+                  <div class="finding-title">{{ pl.title if pl else g.title }}</div>
+                  <div class="finding-meta">
+                    <span>{{ ui.STATUS_LABEL.get(g.status, g.status) }}</span><span aria-hidden="true">·</span>
+                    <span>{{ ui.category(g.category) }}</span>
+                    {% if pl %}<span class="tech-name" title="Nombre técnico"><span aria-hidden="true">· </span>{{ pl.tech }}</span>{% endif %}
+                  </div>
+                </div>
+                <span class="finding-aside">
+                  {% if g.count > 1 %}<span class="occurrences" title="Apariciones">×{{ g.count }}</span>{% endif %}
+                  <span class="sr-only">Ver detalles</span>{{ ui.icon("chevron", "icon-sm chev") }}
+                </span>
+              </summary>
+              <div class="finding-body">
+                <h3 class="detail-title">{{ pl.title if pl else g.title }}</h3>
+                <p class="detail-tech">{% if pl %}Nombre técnico: <span>{{ pl.tech }}</span> · {% endif %}Título en el informe técnico: <span>{{ g.title }}</span></p>
+
+                {# Nivel 1: para cualquier persona #}
+                <div class="plain">
+                  {% if what %}<div><h4>{{ ui.icon("eye") }} Qué significa</h4><p>{{ what }}</p></div>{% endif %}
+                  {% if why %}<div><h4>{{ ui.icon("alert") }} Por qué importa</h4><p>{{ why }}</p></div>{% endif %}
+                </div>
+
+                <dl class="weigh">
+                  <div class="weigh-sev" data-sev="{{ g.severity }}"><dt>Gravedad técnica</dt>
+                    <dd>{{ ui.sev_badge(g.severity) }} <span>{{ ui.SEV_MEANING.get(g.severity, "") }}</span></dd></div>
+                  <div><dt>Estado</dt><dd>{{ ui.STATUS_LABEL.get(g.status, g.status) }}{% if g.count > 1 %} · {{ g.count }} apariciones{% endif %}</dd></div>
+                  {% if g.priority_label %}
+                  <div class="weigh-prio"><dt>Tu prioridad para «{{ g.aspect_label }}»</dt>
+                    <dd><strong class="prio-text" data-level="{{ g.priority_level }}">{{ g.priority_label }}</strong>
+                      <span class="muted small">Solo ajusta la puntuación personalizada; no cambia la gravedad.</span>
+                      <a class="weigh-link" href="/prioridades?vista={{ target | urlencode }}#aspecto-{{ g.aspect_key }}">{{ ui.icon("sliders", "icon-sm") }} Cambiar prioridad</a></dd></div>
+                  {% endif %}
+                </dl>
+
+                {% if fix %}
+                <div class="fix"><h4>{{ ui.icon("wrench") }} Qué debería hacerse</h4><p>{{ fix }}</p></div>
+                {% endif %}
+
+                {# Nivel 2: explicación ampliada #}
+                <details class="tech more">
+                  <summary>{{ ui.icon("info", "icon-sm") }} {{ "Ver explicación completa" if g.count == 1 else "Ver dónde se detectó (" ~ g.count ~ ")" }} {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+                  <div class="tech-body">
+                    {% if g.count == 1 %}
+                      <div><h4>Lo que observó el análisis</h4><p>{{ f0.finding }}</p></div>
+                      {% if pl %}<div><h4>Posible consecuencia (texto técnico)</h4><p>{{ f0.business_impact }}</p></div>{% endif %}
+                    {% else %}
+                      {% for f in g["items"] %}
+                        <div class="occurrence">
+                          <div class="occurrence-title">{{ f.title }}</div>
+                          <p class="small" style="color: var(--text-2); margin-top: 2px;">{{ f.finding }}</p>
+                          {% if not g.shared_impact %}<p class="small" style="margin-top: 6px;"><strong>Importancia:</strong> {{ f.business_impact }}</p>{% endif %}
+                          {% if not g.shared_recommendation %}<p class="small" style="margin-top: 6px;"><strong>Solución:</strong> {{ f.recommendation }}</p>{% endif %}
+                          {{ tech_details(f) }}
+                        </div>
+                      {% endfor %}
+                    {% endif %}
+                  </div>
+                </details>
+                {{ glossary_block(g.glossary) }}
+
+                {# Nivel 3: datos técnicos #}
+                {% if g.count == 1 %}{{ tech_details(f0) }}{% endif %}
+              </div>
+            </details>
+          {% endfor %}
+          <div class="no-results" data-findings-empty>
+            Ningún hallazgo coincide con los filtros.
+            <div style="margin-top: 10px;"><button type="button" class="btn btn-ghost btn-sm" data-filter-reset>Quitar filtros</button></div>
+          </div>
+        </div>
+        <div class="detail-pane" data-detail-pane tabindex="-1" aria-live="polite" aria-label="Detalle del hallazgo seleccionado"></div>
+      </div>
+    {% else %}
+      <div class="empty">
+        {{ ui.icon("check") }}
+        <div class="empty-title">Sin hallazgos que requieran acción</div>
+        <p>El análisis no registró problemas ni advertencias. Revisa los resultados informativos en «Evidencias técnicas».</p>
+      </div>
+    {% endif %}
+  </div>
+</section>
+
+{# ============ Evidencias técnicas (pestañas) ============ #}
+<section class="section" id="evidencias" aria-labelledby="h-evidencias">
+  <div class="section-head">
+    <div>
+      <h2 class="section-title" id="h-evidencias">Evidencias técnicas</h2>
+      <p class="section-sub">Lo que se observó en el sitio, ordenado por tema. Primero un resumen; el texto original está en un bloque desplegable.</p>
+    </div>
+  </div>
+
+  <div class="panel" data-tabs>
+    <div class="tabs" role="tablist" aria-label="Evidencias técnicas">
+      {% if evidence_overview %}<button class="tab" role="tab" type="button" id="tab-resumen-ev" aria-controls="panel-resumen-ev">Resumen de la configuración</button>{% endif %}
+      {% if surface_map %}<button class="tab" role="tab" type="button" id="tab-superficie" aria-controls="panel-superficie">Superficie de ataque <span class="count">{{ surface_map.assets | length }}</span></button>{% endif %}
+      <button class="tab" role="tab" type="button" id="tab-informativos" aria-controls="panel-informativos">Informativos y no evaluables <span class="count">{{ informational | length }}</span></button>
+      {% if monitoring and monitoring.findings_diff %}<button class="tab" role="tab" type="button" id="tab-cambios" aria-controls="panel-cambios">Cambios vs. línea base</button>{% endif %}
+      {% if trend and trend.points | length > 1 %}<button class="tab" role="tab" type="button" id="tab-historial" aria-controls="panel-historial">Historial <span class="count">{{ trend.points | length }}</span></button>{% endif %}
+    </div>
+
+    {% if evidence_overview %}
+    <div class="tabpanel" role="tabpanel" id="panel-resumen-ev" aria-labelledby="tab-resumen-ev">
+      <h3 class="no-js-label">Resumen de la configuración</h3>
+      <div class="ev-groups">
+        {% for g in evidence_overview.groups %}
+        <article class="ev-group">
+          <h4>{{ ui.icon(g.icon, "icon-sm") }} {{ g.title }}
+            <span class="badge plain" data-tone="{{ 'warn' if g.warn else 'good' }}" style="margin-left: auto;">{{ g.status }}</span></h4>
+          <p class="small">{{ g.summary }}</p>
+          <ul class="ev-list">
+            {% for it in g["items"] %}
+              <li data-tone="{{ it.tone }}"><span><strong>{{ it.note if it.value else it.label }}</strong>
+                {% if it.value %}<br><span class="muted small">{{ it.value }}</span> <code class="muted">{{ it.label }}</code>
+                {% elif it.note and it.note != it.label %}<br><code class="muted">{{ it.note }}</code>{% endif %}</span></li>
+            {% endfor %}
+            {% if g.more %}<li data-tone="neutral"><span class="muted small">y {{ g.more }} más en los hallazgos.</span></li>{% endif %}
+          </ul>
+        </article>
+        {% endfor %}
+      </div>
+      {% if evidence_overview.raw %}
+      <details class="tech ev-raw" style="margin: 0 16px 16px;">
+        <summary>{{ ui.icon("code", "icon-sm") }} Ver las cabeceras originales (texto técnico sin modificar) {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+        <div class="tech-body"><pre class="code">{{ evidence_overview.raw }}</pre></div>
+      </details>
+      {% endif %}
+    </div>
     {% endif %}
 
-    <div class="grid grid-kpi" style="margin-top: 20px;">
-      {% for m in module_summaries %}
-        <div class="stat" style="padding: 12px 14px;">
-          <div class="stat-label">{{ m.label }}</div>
-          {% if m.evaluated %}
-            <div class="stat-value" style="font-size: 22px;">{{ m.score }}</div>
-            <div class="stat-foot">{{ m.finding_count }} hallazgo(s)</div>
-          {% else %}
-            <div class="stat-foot" style="margin-top: 8px;">No evaluado</div>
-          {% endif %}
-        </div>
-      {% endfor %}
-    </div>
-  </div>
-</div>
-
-{% if trend and trend.points | length > 1 %}
-<div class="card">
-  <h2 class="card-title">Tendencia del score</h2>
-  <div style="display:flex; align-items:center; gap: 28px; flex-wrap: wrap;">
-    <svg width="{{ spark.width }}" height="{{ spark.height }}" viewBox="0 0 {{ spark.width }} {{ spark.height }}" role="img"
-         aria-label="Evolución del score entre {{ spark.min_value }} y {{ spark.max_value }} puntos">
-      <polyline points="{{ spark.area }}" fill="{{ grade_color }}" fill-opacity="0.10" stroke="none"/>
-      <polyline points="{{ spark.points }}" fill="none" stroke="{{ grade_color }}"
-                stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-      <circle cx="{{ spark.last_x }}" cy="{{ spark.last_y }}" r="4"
-              fill="{{ grade_color }}" stroke="#131b2e" stroke-width="2"/>
-    </svg>
-    <div>
-      <div class="stat-label">Variación desde el escaneo anterior</div>
-      <div class="stat-delta {{ 'up' if trend.delta > 0 else ('down' if trend.delta < 0 else '') }}">
-        {{ "+" if trend.delta > 0 else "" }}{{ trend.delta }} punto(s)
-      </div>
-      <div class="stat-foot">Mejor: {{ trend.best }} · Peor: {{ trend.worst }}</div>
-    </div>
-  </div>
-  <div class="table-scroll" style="margin-top: 16px;">
-    <table>
-      <thead><tr><th>Fecha</th><th>Score</th><th>Nota</th></tr></thead>
-      <tbody>
-      {% for p in trend.points %}
-        <tr><td class="stat-foot">{{ p.scanned_at[:16] }}</td><td class="num">{{ p.score }}</td><td>{{ p.grade }}</td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</div>
-{% endif %}
-
-{% if monitoring and monitoring.findings_diff %}
-<div class="card">
-  <h2 class="card-title">Cambios desde la línea base</h2>
-  <div class="grid grid-kpi">
-    <div class="stat"><div class="stat-label">Hallazgos nuevos</div>
-      <div class="stat-value" style="color: {{ '#d03b3b' if monitoring.findings_diff.new else '#0ca30c' }}">{{ monitoring.findings_diff.new | length }}</div></div>
-    <div class="stat"><div class="stat-label">Resueltos</div>
-      <div class="stat-value" style="color: #0ca30c">{{ monitoring.findings_diff.resolved | length }}</div></div>
-    <div class="stat"><div class="stat-label">Activos nuevos</div>
-      <div class="stat-value">{{ monitoring.assets_diff.new_assets | length if monitoring.assets_diff else 0 }}</div></div>
-    <div class="stat"><div class="stat-label">Alertas emitidas</div>
-      <div class="stat-value">{{ monitoring.alerts | length }}</div></div>
-  </div>
-  {% if monitoring.findings_diff.new %}
-    <h3 class="card-title" style="margin-top: 20px;">Nuevos respecto de la línea base</h3>
-    <ul class="help-list">
-      {% for f in monitoring.findings_diff.new %}
-        <li><span class="badge" style="background: {{ severity_color(f.severity) }}">{{ severity_label(f.severity) | upper }}</span> {{ f.title }}</li>
-      {% endfor %}
-    </ul>
-  {% endif %}
-</div>
-{% endif %}
-
-{% if surface_map %}
-<div class="card">
-  <h2 class="card-title">Mapa de superficie de ataque</h2>
-  {% set t = surface_map.totals %}
-  <div class="grid grid-kpi" style="margin-bottom: 18px;">
-    <div class="stat"><div class="stat-label">Activos inventariados</div><div class="stat-value">{{ t.discovered }}</div></div>
-    <div class="stat"><div class="stat-label">Accesibles por web</div><div class="stat-value">{{ t.reachable }}</div></div>
-    <div class="stat"><div class="stat-label">Sobre HTTPS</div>
-      <div class="stat-value" style="color: {{ '#0ca30c' if t.https == t.reachable else '#fab219' }}">{{ t.https }}</div></div>
-    <div class="stat"><div class="stat-label">IP(s) distintas</div><div class="stat-value">{{ t.distinct_ips }}</div></div>
-  </div>
-
-  <div class="table-scroll">
-    <table>
-      <thead><tr><th>Activo</th><th>Origen</th><th>IP(s)</th><th>Estado</th><th>Tecnología</th><th>CDN / WAF</th></tr></thead>
-      <tbody>
-      {% for a in surface_map.assets %}
-        <tr>
-          <td>
-            {{ a.host }}
-            {% if a.non_production %}<span class="badge" style="background: #fab219">{{ a.non_production | upper }}</span>{% endif %}
-            {% if a.takeover_service %}<span class="badge" style="background: #d03b3b">TAKEOVER</span>{% endif %}
-          </td>
-          <td class="stat-foot">{{ a.source }}</td>
-          <td class="mono">{{ a.ips | join(", ") or "—" }}</td>
-          <td>
-            {% if a.reachable %}
-              <span class="badge {{ 'badge-outline' if a.https else '' }}" {% if not a.https %}style="background: #ec835a"{% endif %}>
-                {{ a.scheme | upper }} {{ a.status_code }}
-              </span>
-            {% elif a.resolves %}<span class="stat-foot">resuelve, sin web</span>
-            {% else %}<span class="stat-foot">no resuelve</span>{% endif %}
-          </td>
-          <td>{{ a.technologies | join(", ") or "—" }}</td>
-          <td class="stat-foot">{{ (a.cdn + a.waf + a.cloud) | join(", ") or "—" }}</td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</div>
-{% endif %}
-
-{% if compliance %}
-<div class="card">
-  <h2 class="card-title">Cumplimiento Ley 21.719</h2>
-  <div class="grid grid-kpi" style="margin-bottom: 18px;">
-    <div class="stat"><div class="stat-label">Principios con brecha</div>
-      <div class="stat-value" style="color: {{ '#d03b3b' if compliance.totals.with_gaps else '#0ca30c' }}">{{ compliance.totals.with_gaps }}</div></div>
-    <div class="stat"><div class="stat-label">Con observaciones</div>
-      <div class="stat-value" style="color: #fab219">{{ compliance.totals.with_observations }}</div></div>
-    <div class="stat"><div class="stat-label">Sin hallazgos</div>
-      <div class="stat-value" style="color: #0ca30c">{{ compliance.totals.clean }}</div></div>
-  </div>
-
-  {% for p in compliance.principles %}
-    <div class="finding" style="border-left-color: {{ compliance_color(p.status) }};">
-      <div class="finding-meta">
-        <span class="badge" style="background: {{ compliance_color(p.status) }}">{{ compliance_label(p.status) }}</span>
-        <span class="finding-title" style="margin:0;">{{ p.label }}</span>
-      </div>
-      <p>{{ p.description }}</p>
-      {% if p.findings %}
-        <ul class="help-list" style="margin-top: 8px;">
-          {% for f in p.findings %}
-            <li><span class="badge" style="background: {{ severity_color(f.severity) }}">{{ severity_label(f.severity) | upper }}</span>
-              {{ f.title }} — <span style="color: var(--ink-2)">{{ f.recommendation }}</span></li>
+    {% if surface_map %}
+    <div class="tabpanel" role="tabpanel" id="panel-superficie" aria-labelledby="tab-superficie">
+      <h3 class="no-js-label">Mapa de superficie de ataque</h3>
+      <details class="tech" style="margin: 12px 16px 0;" open>
+        <summary>{{ ui.icon("question", "icon-sm") }} ¿Qué significa cada columna? {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+        <dl class="surface-help">
+          <div><dt>Activo</dt><dd>Cada dirección web (dominio o subdominio) asociada al sitio que se encontró.</dd></div>
+          <div><dt>Origen</dt><dd>Dónde se encontró ese activo (por ejemplo, registros públicos de certificados).</dd></div>
+          <div><dt>Dirección IP</dt><dd>El «número de teléfono» del servidor en Internet al que apunta el activo.</dd></div>
+          <div><dt>Estado</dt><dd>Si responde como sitio web y con qué conexión (HTTPS es la segura) y código de respuesta.</dd></div>
+          <div><dt>Tecnología</dt><dd>Programas o plataformas que se identificaron en ese activo.</dd></div>
+          <div><dt>CDN</dt><dd>Red de servidores que entrega el sitio más rápido desde distintos lugares.</dd></div>
+          <div><dt>WAF</dt><dd>Filtro de seguridad que bloquea peticiones maliciosas antes de que lleguen al sitio.</dd></div>
+        </dl>
+      </details>
+      <div class="table-wrap">
+        <table>
+          <caption class="sr-only">Mapa de superficie de ataque</caption>
+          <thead><tr><th scope="col">Activo</th><th scope="col">Origen</th><th scope="col">Direcciones IP</th><th scope="col">Estado</th><th scope="col">Tecnología</th><th scope="col">CDN / WAF</th></tr></thead>
+          <tbody>
+          {% for a in surface_map.assets %}
+            <tr>
+              <td>
+                <span class="cell-main">{{ a.host }}</span>
+                {% if a.non_production %}<span class="badge" data-tone="warn" title="Entorno no productivo">No productivo: {{ a.non_production }}</span>{% endif %}
+                {% if a.takeover_service %}<span class="badge" data-tone="critical" title="Servicio: {{ a.takeover_service }}">Riesgo de toma de control</span>{% endif %}
+              </td>
+              <td class="muted">{{ a.source }}</td>
+              <td><code>{{ a.ips | join(", ") or "—" }}</code></td>
+              <td class="nowrap">
+                {% if a.reachable %}<span class="badge" data-tone="{{ 'good' if a.https else 'serious' }}">{{ a.scheme | upper }} {{ a.status_code }}</span>
+                {% elif a.resolves %}<span class="muted">Resuelve, sin sitio web</span>
+                {% else %}<span class="muted">No resuelve</span>{% endif %}
+              </td>
+              <td>{{ a.technologies | join(", ") or "—" }}</td>
+              <td class="muted">{{ (a.cdn + a.waf + a.cloud) | join(", ") or "—" }}</td>
+            </tr>
           {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="small muted" style="padding: 10px 16px;">Mapa de superficie de ataque: todas las direcciones asociadas al dominio que podrían recibir visitas o ataques.</p>
+    </div>
+    {% endif %}
+
+    <div class="tabpanel" role="tabpanel" id="panel-informativos" aria-labelledby="tab-informativos">
+      <h3 class="no-js-label">Informativos y no evaluables</h3>
+      <p class="small muted" style="padding: 12px 16px 0;">{{ passed_count }} control(es) se superaron sin observaciones. Los siguientes resultados no penalizan la puntuación.</p>
+      {% if informational %}
+        <div class="findings" style="max-height: none; border: 0;">
+          {% for f in informational %}
+            <details class="finding plain-finding" data-sev="info">
+              <summary>
+                <span class="badge plain" data-tone="neutral">{{ "NO EVALUABLE" if f.confidence == "unverified" else "INFORMATIVO" }}</span>
+                <div style="min-width: 0;"><div class="finding-title">{{ f.title }}</div>
+                  <div class="finding-meta"><span>{{ ui.category(f.category) }}</span><span aria-hidden="true">·</span><span>{{ ui.MODULE_LABEL.get(f.module, f.module) }}</span></div></div>
+                <span class="finding-aside">{{ ui.icon("chevron", "icon-sm chev") }}</span>
+              </summary>
+              <div class="finding-body" style="display: block;">
+                <p style="color: var(--text-2);">{{ f.finding }}</p>
+                {% if f.recommendation %}<p class="small" style="margin-top: 8px;"><strong>Sugerencia:</strong> {{ f.recommendation }}</p>{% endif %}
+                {{ tech_details(f) }}
+              </div>
+            </details>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p class="panel-body muted">No hay resultados informativos en este análisis.</p>
+      {% endif %}
+    </div>
+
+    {% if monitoring and monitoring.findings_diff %}
+    <div class="tabpanel" role="tabpanel" id="panel-cambios" aria-labelledby="tab-cambios">
+      <h3 class="no-js-label">Cambios desde la línea base</h3>
+      <dl class="stat-line" style="margin: 0;">
+        <div><dt>Hallazgos nuevos</dt><dd data-tone="{{ 'critical' if monitoring.findings_diff.new else 'good' }}">{{ monitoring.findings_diff.new | length }}</dd></div>
+        <div><dt>Resueltos</dt><dd data-tone="good">{{ monitoring.findings_diff.resolved | length }}</dd></div>
+        <div><dt>Activos nuevos</dt><dd>{{ monitoring.assets_diff.new_assets | length if monitoring.assets_diff else 0 }}</dd></div>
+        <div><dt>Alertas emitidas</dt><dd>{{ monitoring.alerts | length }}</dd></div>
+      </dl>
+      {% if monitoring.findings_diff.new %}
+        <ul class="list" style="border-top: 1px solid var(--border);">
+          {% for f in monitoring.findings_diff.new %}<li>{{ ui.sev_badge(f.severity) }}<span class="grow">{{ f.title }}</span><span class="muted small">Nuevo</span></li>{% endfor %}
         </ul>
       {% endif %}
     </div>
-  {% endfor %}
-  <p class="stat-foot" style="margin-top: 18px;">{{ compliance.disclaimer }}</p>
-</div>
-{% endif %}
+    {% endif %}
 
-<div class="card">
-  <h2 class="card-title">Hallazgos priorizados</h2>
-  {% if findings %}
-    {% for f in findings %}
-      <div class="finding" style="border-left-color: {{ severity_color(f.severity) }};">
-        <div class="finding-meta">
-          <span class="badge" style="background: {{ severity_color(f.severity) }}">{{ severity_label(f.severity) | upper }}</span>
-          <span class="chip">{{ f.category }}</span>
-          <span class="chip mono">{{ f.id }}</span>
-        </div>
-        <p class="finding-title">{{ f.title }}</p>
-        <p><strong>Por qué importa:</strong> {{ f.business_impact }}</p>
-        <p><strong>Qué hacer:</strong> {{ f.recommendation }}</p>
-        {% if f.evidence %}<span class="mono">{{ f.evidence[:300] }}</span>{% endif %}
+    {% if trend and trend.points | length > 1 %}
+    <div class="tabpanel" role="tabpanel" id="panel-historial" aria-labelledby="tab-historial">
+      <h3 class="no-js-label">Historial de la puntuación</h3>
+      <p class="small" style="padding: 12px 16px 0;"><a href="/objetivo/historial?target={{ target | urlencode }}">Abrir el historial completo: versiones, comparación y seguimiento de hallazgos →</a></p>
+      <div class="panel-body" style="display: flex; gap: 28px; align-items: center; flex-wrap: wrap;">
+        {{ ui.spark(spark, grade_tone, "Evolución de la puntuación entre " ~ spark.min_value ~ " y " ~ spark.max_value ~ " puntos") }}
+        <dl class="kv"><dt>Variación</dt><dd>{{ "+" if trend.delta > 0 else "" }}{{ trend.delta }} punto(s)</dd>
+          <dt>Mejor</dt><dd>{{ trend.best }}</dd><dt>Peor</dt><dd>{{ trend.worst }}</dd></dl>
       </div>
-    {% endfor %}
-  {% else %}
-    <p style="color: var(--good); font-weight: 600;">Sin hallazgos accionables. Revisa el JSON para el detalle informativo.</p>
-  {% endif %}
-</div>
-{% endblock %}
+      <div class="table-wrap">
+        <table>
+          <caption class="sr-only">Historial de puntuación</caption>
+          <thead><tr><th scope="col">Fecha (UTC)</th><th scope="col" class="num">Puntuación</th><th scope="col">Nota</th></tr></thead>
+          <tbody>
+          {% for p in trend.points | reverse %}
+            <tr><td class="muted">{{ p.scanned_at[:16] | replace("T", " ") }}</td><td class="num">{{ p.score }}</td><td>{{ p.grade }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+{# ============ Alcance y limitaciones ============ #}
+<section class="section panel" id="limitaciones" aria-labelledby="h-limites">
+  <div class="panel-head"><h2 class="panel-title" id="h-limites">Alcance y limitaciones del análisis</h2></div>
+  <div class="panel-body">
+    <ul class="bullets small">
+      <li>Es una evaluación técnica del momento en que se ejecutó el análisis ({{ scanned_human }}).</li>
+      <li>Los resultados dependen de la información y los recursos accesibles durante el análisis.</li>
+      <li>La ausencia de hallazgos no garantiza que un sitio esté libre de vulnerabilidades.</li>
+      <li>Los resultados no constituyen una certificación legal definitiva y deben interpretarse en su contexto.</li>
+      <li>Un análisis técnico automatizado no reemplaza una revisión especializada cuando esta sea necesaria.</li>
+    </ul>
+  </div>
+</section>
+
+{% endautoescape %}{% endblock %}

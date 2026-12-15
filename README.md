@@ -137,9 +137,19 @@ escaneos ya cifrados son irrecuperables.**
 objetivos, resultados de cada diagnóstico, superficie de ataque, semáforo 21.719 y
 la ayuda por módulo.
 
-**Exponerla fuera de `localhost` exige un token.** Sin `IDATA_SENTINEL_TOKEN` el
-comando se niega a arrancar en una interfaz pública: un escáner abierto a Internet
-es una herramienta que cualquiera puede usar contra activos de terceros.
+**Acceso con cuentas de usuario.** Cada persona ingresa con su correo y contraseña
+(`/ingresar`) y ve **solo** sus propios sitios, análisis, informes y prioridades:
+cada cuenta tiene su propio archivo de datos y el servidor lo elige a partir de la
+sesión. En la primera ejecución el servidor imprime en su consola una clave de un
+solo uso para crear la cuenta administradora en `/configuracion-inicial`; esa
+cuenta recibe los análisis que ya existían en la base. Las cuentas nuevas se
+solicitan en `/registro` y quedan pendientes hasta que la administración las activa
+en `/admin/usuarios`.
+
+**Exponerla fuera de `localhost` exige HTTPS.** Sin `IDATA_SENTINEL_HTTPS=1` el
+comando se niega a arrancar en una interfaz pública: contraseñas y cookies de sesión
+viajarían sin cifrar. El escáner solo se conecta a direcciones públicas de Internet
+(nunca a `localhost`, redes privadas ni metadatos de la nube).
 
 ## Arquitectura
 
@@ -205,7 +215,8 @@ de en un worker aparte.
 
 | Variable | Obligatoria | Para qué |
 |---|---|---|
-| `IDATA_SENTINEL_TOKEN` | Sí | Sin ella la app se niega a escuchar fuera de `localhost` |
+| `IDATA_SENTINEL_HTTPS` | Sí | `1` cuando la app se sirve tras HTTPS (Railway lo hace). Activa cookies `Secure` y HSTS; sin ella la app se niega a escuchar fuera de `localhost` |
+| `IDATA_SENTINEL_REGISTRO` | No | `aprobacion` (predeterminado: las cuentas nuevas esperan activación), `abierto` o `cerrado` |
 | `IDATA_SENTINEL_ENCRYPTION_KEY` | Sí | Cifra los hallazgos en reposo. Generar con `idata-sentinel keygen` |
 | `IDATA_SENTINEL_DB` | No | Ya viene en `/data/sentinel.db` desde el Dockerfile |
 | `PORT` | No | La inyecta Railway |
@@ -228,7 +239,7 @@ columnas de texto) para migrar sin reescribir consultas.
 docker build -t idata-sentinel .
 docker volume create sentinel-data
 docker run -d --name sentinel -p 8000:8000 \
-    -e IDATA_SENTINEL_TOKEN=cambiar \
+    -e IDATA_SENTINEL_HTTPS=1 -e IDATA_SENTINEL_ENCRYPTION_KEY=... \
     -v sentinel-data:/data idata-sentinel
 curl localhost:8000/api/salud
 ```

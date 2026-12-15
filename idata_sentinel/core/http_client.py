@@ -9,6 +9,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from idata_sentinel.core.net_guard import guarded_transport
+
 logger = logging.getLogger(__name__)
 
 USER_AGENT = "IDATA-Sentinel/1.0 (+https://idatachile.com)"
@@ -73,11 +75,17 @@ class HttpClient:
     _request_counts: dict[str, int] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
+        # `guarded_transport`: cada conexión (también las de una redirección)
+        # se valida contra redes internas — protección SSRF, ver net_guard.
+        # `trust_env=False`: un proxy definido en el entorno del servidor no
+        # debe poder desviar ni saltarse esa validación.
         self._client = httpx.AsyncClient(
             timeout=DEFAULT_TIMEOUT,
             headers=dict(DEFAULT_HEADERS),
             follow_redirects=False,
             max_redirects=MAX_REDIRECTS,
+            transport=guarded_transport(),
+            trust_env=False,
         )
 
     #: Métodos que el escáner tiene permitido emitir contra un objetivo. Son
@@ -148,13 +156,25 @@ class HttpClient:
         self._request_counts[host] = count + 1
 
         try:
-            resp = await self._client.request(
-                method,
-                url,
-                headers=headers,
-                follow_redirects=follow_redirects,
+            req = self._client.build_request(
+                method, url, headers=headers,
                 **({"timeout": timeout} if timeout is not None else {}),
             )
+            # En streaming: se leen como máximo MAX_BODY_BYTES y se corta. Antes
+            # se descargaba la respuesta entera y recién después se truncaba,
+            # así que una respuesta gigante (o una bomba de compresión) agotaba
+            # la memoria del servidor.
+            resp = await self._client.send(req, follow_redirects=follow_redirects, stream=True)
+            try:
+                body = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) >= MAX_BODY_BYTES:
+                        del body[MAX_BODY_BYTES:]
+                        break
+            finally:
+                await resp.aclose()
+            resp._content = bytes(body)  # noqa: SLF001 — cuerpo ya leído y acotado
         except httpx.TooManyRedirects:
             logger.info("Demasiadas redirecciones en %s", url)
             return FetchOutcome(response=None, error=FetchError.TOO_MANY_REDIRECTS)
@@ -168,16 +188,10 @@ class HttpClient:
             logger.info("Error HTTP en %s: %s", url, e)
             return FetchOutcome(response=None, error=FetchError.UNREACHABLE)
 
-        elapsed = resp.elapsed.total_seconds() if resp.elapsed is not None else None
-
-        if len(resp.content) > MAX_BODY_BYTES:
-            truncated = resp.content[:MAX_BODY_BYTES]
-            resp = httpx.Response(
-                status_code=resp.status_code,
-                headers=resp.headers,
-                content=truncated,
-                request=resp.request,
-            )
+        try:
+            elapsed = resp.elapsed.total_seconds()
+        except RuntimeError:
+            elapsed = None
         return FetchOutcome(response=resp, error=None, elapsed=elapsed)
 
     async def post(self, url: str, *, json: dict | None = None) -> FetchOutcome:

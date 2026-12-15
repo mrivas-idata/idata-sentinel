@@ -43,4 +43,16 @@ def export_document_pdf(context: dict, output_path: Path) -> None:
 def _write_pdf(html_str: str, output_path: Path) -> None:
     from weasyprint import HTML  # noqa: PLC0415 — import diferido, ver docstring del módulo
 
-    HTML(string=html_str).write_pdf(str(output_path))
+    HTML(string=html_str, url_fetcher=offline_url_fetcher).write_pdf(str(output_path))
+
+
+def offline_url_fetcher(url: str, *args, **kwargs):
+    """El PDF se arma solo con contenido incrustado (CSS y logo en data:).
+    Cualquier otra URL —http, file, ftp— se rechaza: WeasyPrint no debe salir a
+    la red ni leer archivos del servidor (SSRF / lectura de archivos, y el aviso
+    GHSA-jf6q-chmf-3h3v de WeasyPrint)."""
+    if not str(url).startswith("data:"):
+        raise ValueError("Recurso externo bloqueado en la generación del PDF.")
+    from weasyprint import default_url_fetcher  # noqa: PLC0415
+
+    return default_url_fetcher(url, *args, **kwargs)

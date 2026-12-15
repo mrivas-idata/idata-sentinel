@@ -51,7 +51,35 @@ CREATE TABLE IF NOT EXISTS monitors (
     modules      TEXT NOT NULL DEFAULT 'all',
     notify_email TEXT
 );
+
+-- Objetivos ocultos de la interfaz. Un objetivo no tiene tabla propia (es el
+-- valor `target` de sus escaneos), así que "eliminarlo" borrando filas de
+-- `scans` destruiría el historial. Archivar solo registra la marca: escaneos,
+-- hallazgos, evidencias y línea base quedan intactos y se puede restaurar.
+CREATE TABLE IF NOT EXISTS archived_targets (
+    target      TEXT PRIMARY KEY,
+    archived_at TEXT NOT NULL
+);
+
+-- Prioridades personalizadas (scoring/custom_score.py). La app no tiene cuentas
+-- de usuario: el perfil es de la instalación. `name` permite más perfiles a futuro.
+CREATE TABLE IF NOT EXISTS priority_profiles (
+    name        TEXT PRIMARY KEY,
+    priorities  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+-- Prioridades vigentes cuando se guardó cada análisis. Se escribe una sola vez
+-- (INSERT OR IGNORE): cambiar el perfil después no altera el registro histórico.
+CREATE TABLE IF NOT EXISTS scan_priorities (
+    scan_id     INTEGER PRIMARY KEY REFERENCES scans(id),
+    profile     TEXT NOT NULL,
+    priorities  TEXT NOT NULL,
+    saved_at    TEXT NOT NULL
+);
 """
+
+DEFAULT_PROFILE = "predeterminado"
 
 #: Columnas añadidas después de la primera versión del esquema. SQLite no tiene
 #: "ADD COLUMN IF NOT EXISTS", así que se comprueba antes de aplicar.
@@ -220,10 +248,113 @@ class ScanStore:
             ).fetchall()
         return [self._row_to_scan(r) for r in reversed(rows)]
 
+    def get_scan(self, scan_id: int) -> ScanRecord | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM scans WHERE id = ?", (scan_id,)).fetchone()
+        return self._row_to_scan(row) if row else None
+
+    def versions(self, target: str) -> list[dict]:
+        """Versiones (análisis guardados) de un objetivo, de la más antigua a la más
+        reciente, sin descifrar hallazgos: la versión n.º k es la k-ésima de la lista."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, mode, scanned_at, score, grade, is_baseline FROM scans"
+                " WHERE target = ? ORDER BY id ASC", (target,)
+            ).fetchall()
+        return [
+            {"id": r["id"], "number": n, "mode": r["mode"], "scanned_at": r["scanned_at"],
+             "score": r["score"], "grade": r["grade"], "is_baseline": bool(r["is_baseline"])}
+            for n, r in enumerate(rows, start=1)
+        ]
+
+    # -- prioridades personalizadas -----------------------------------------
+
+    def get_priorities(self, name: str = DEFAULT_PROFILE) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT priorities, updated_at FROM priority_profiles WHERE name = ?", (name,)
+            ).fetchone()
+        if row is None:
+            return None
+        return {"priorities": json.loads(row["priorities"]), "updated_at": row["updated_at"], "name": name}
+
+    def save_priorities(self, priorities: dict, *, name: str = DEFAULT_PROFILE, at: str | None = None) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO priority_profiles (name, priorities, updated_at) VALUES (?, ?, ?)"
+                " ON CONFLICT(name) DO UPDATE SET priorities = excluded.priorities,"
+                " updated_at = excluded.updated_at",
+                (name, json.dumps(priorities, ensure_ascii=False, sort_keys=True), at or utcnow()),
+            )
+
+    def record_scan_priorities(
+        self, scan_id: int, priorities: dict, *, profile: str = DEFAULT_PROFILE, at: str | None = None
+    ) -> bool:
+        """Foto de las prioridades usadas por un análisis. Nunca sobrescribe."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO scan_priorities (scan_id, profile, priorities, saved_at)"
+                " VALUES (?, ?, ?, ?)",
+                (scan_id, profile, json.dumps(priorities, ensure_ascii=False, sort_keys=True), at or utcnow()),
+            )
+        return cursor.rowcount > 0
+
+    def scan_priorities(self, scan_id: int) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT profile, priorities, saved_at FROM scan_priorities WHERE scan_id = ?", (scan_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return {"profile": row["profile"], "priorities": json.loads(row["priorities"]), "saved_at": row["saved_at"]}
+
     def targets(self) -> list[str]:
         with self._connect() as conn:
             rows = conn.execute("SELECT DISTINCT target FROM scans ORDER BY target").fetchall()
         return [r["target"] for r in rows]
+
+    # -- objetivos archivados ---------------------------------------------
+
+    def active_targets(self) -> list[str]:
+        """Objetivos con escaneos que no están archivados (lo que muestra la interfaz)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT target FROM scans"
+                " WHERE target NOT IN (SELECT target FROM archived_targets) ORDER BY target"
+            ).fetchall()
+        return [r["target"] for r in rows]
+
+    def has_scans(self, target: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute("SELECT 1 FROM scans WHERE target = ? LIMIT 1", (target,)).fetchone()
+        return row is not None
+
+    def archive_target(self, target: str, *, at: str | None = None) -> bool:
+        """Oculta el objetivo sin tocar sus escaneos. Idempotente: devuelve False si ya estaba archivado."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO archived_targets (target, archived_at) VALUES (?, ?)",
+                (target, at or utcnow()),
+            )
+        return cursor.rowcount > 0
+
+    def restore_target(self, target: str) -> bool:
+        with self._connect() as conn:
+            cursor = conn.execute("DELETE FROM archived_targets WHERE target = ?", (target,))
+        return cursor.rowcount > 0
+
+    def is_archived(self, target: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute("SELECT 1 FROM archived_targets WHERE target = ?", (target,)).fetchone()
+        return row is not None
+
+    def archived_targets(self) -> list[tuple[str, str]]:
+        """(objetivo, fecha de archivo), el más reciente primero."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT target, archived_at FROM archived_targets ORDER BY archived_at DESC"
+            ).fetchall()
+        return [(r["target"], r["archived_at"]) for r in rows]
 
     # -- monitores ---------------------------------------------------------
 

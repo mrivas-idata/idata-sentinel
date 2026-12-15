@@ -1,0 +1,66 @@
+# Aspectos evaluados: agrupan las categorías técnicas que emiten los controles en
+# temas que una persona sin formación técnica puede priorizar.
+#
+# Solo cubren el eje de **seguridad** (el mismo que produce la puntuación técnica).
+# La visibilidad en buscadores tiene su propio eje y nunca se mezcla.
+#
+# Orden: gana la primera regla que coincide. Los rastreadores van antes que
+# "Datos personales" porque comparten categoría y se separan por identificador.
+#
+#   ids:        identificador base del hallazgo (sin el sufijo "@...")
+#   categories: categoría que declara el control (checks/*.py)
+
+- key: rastreadores
+  label: Rastreadores y cookies de terceros
+  description: Herramientas de seguimiento, grabación de sesiones y cookies de otras empresas que se activan al visitar el sitio.
+  ids: [trackers_without_consent, session_replay_active, third_party_cookies_on_landing]
+
+- key: datos_personales
+  label: Protección de datos personales
+  description: Formularios que piden datos, avisos de privacidad, consentimiento, transferencias internacionales y filtraciones conocidas (Ley 21.719).
+  categories: ["Datos Personales", "Filtraciones de datos"]
+
+- key: cabeceras
+  label: Encabezados de seguridad
+  description: Instrucciones que el servidor entrega al navegador (CSP, HSTS, X-Frame-Options, CORS, métodos HTTP permitidos).
+  categories: ["HTTP Headers", "CORS", "Métodos HTTP"]
+
+- key: cifrado
+  label: Cifrado y certificados
+  description: Uso de HTTPS, configuración TLS, certificados y redirecciones seguras.
+  categories: ["TLS/SSL", "Redirecciones"]
+
+- key: cookies
+  label: Cookies del sitio
+  description: Atributos de seguridad de las cookies propias (Secure, HttpOnly, SameSite, prefijos).
+  categories: ["Cookies"]
+
+- key: recursos_externos
+  label: JavaScript y recursos externos
+  description: Bibliotecas JavaScript, integridad de archivos externos (SRI), contenido mixto y secretos expuestos en el código.
+  categories: ["JavaScript y recursos"]
+
+- key: exposicion
+  label: Exposición de información técnica
+  description: Versiones de software visibles, archivos sensibles accesibles y archivos de seguridad del sitio.
+  categories: ["Exposición de información", "Fingerprint", "Archivos de seguridad"]
+
+- key: superficie
+  label: Superficie de ataque y activos
+  description: Subdominios, servidores expuestos, entornos no productivos y riesgo de toma de control.
+  categories: ["Superficie de ataque", "Exposición de activos", "Monitoreo"]
+
+- key: correo_dns
+  label: Correo y DNS
+  description: Protección contra suplantación del dominio en el correo (SPF, DKIM, DMARC) y configuración DNS.
+  categories: ["DNS y Correo"]
+
+- key: acceso
+  label: Control de acceso
+  description: Zonas que deberían exigir autenticación y la aplican correctamente.
+  categories: ["Control de acceso"]
+
+# Todo lo que no coincide con las reglas anteriores (p. ej. "Baseline de hardening")
+- key: otros
+  label: Otros controles
+  description: Controles generales que no pertenecen a los aspectos anteriores.
