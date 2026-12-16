@@ -117,8 +117,10 @@
                   <div class="cell-sub cell-trunc" title="{{ row.target }}">{{ row.target }}</div>
                 </td>
                 <td class="num nowrap">
-                  <span class="kpi-value" data-tone="{{ tone }}" style="font-size: 18px;">{{ row.score }}</span>
-                  <span class="badge plain" data-tone="{{ tone }}" style="margin-left: 6px;">{{ row.grade }}</span>
+                  <span class="score-cell">
+                    <span class="kpi-value" data-tone="{{ tone }}" style="font-size: 18px;">{{ row.score }}</span>
+                    <span class="badge plain grade-dot" data-tone="{{ tone }}" title="Nota {{ row.grade }}">{{ row.grade }}</span>
+                  </span>
                 </td>
                 <td>
                   {% if row.spark.has_data %}
