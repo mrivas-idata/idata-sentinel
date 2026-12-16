@@ -94,6 +94,11 @@ class HttpClient:
     #: notificaciones salientes propias (webhooks), nunca contra un objetivo.
     READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
+    @property
+    def total_requests(self) -> int:
+        """Peticiones emitidas por este cliente (solo para medir consumo)."""
+        return sum(self._request_counts.values())
+
     async def get(
         self,
         url: str,

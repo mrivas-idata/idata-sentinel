@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from idata_sentinel.storage import pg
 from idata_sentinel.storage.crypto import ENV_KEY, Cipher, DecryptionError, cipher_from_env
 
 #: En un contenedor redeployable el sistema de archivos es efímero: si la base
@@ -91,6 +94,14 @@ _MIGRATIONS = (
 
 SCHEDULES = {"daily": 1, "weekly": 7, "monthly": 30}
 
+#: Filtro por cuenta en modo PostgreSQL. {U} = "AND user_id", {WU} = "WHERE user_id",
+#: {UC}/{UV} = columna y valor en un INSERT, {UK} = parte de la clave en ON CONFLICT,
+#: {SU} = el análisis de scan_priorities pertenece a la cuenta.
+_SCOPE_SQL = {"U": " AND user_id = ?", "WU": " WHERE user_id = ?", "UV": "?, ",
+              "SU": " AND scan_id IN (SELECT id FROM scans WHERE user_id = ?)"}
+_SCOPE_MARK = re.compile(r"\{(?:U|WU|UC|UV|UK|SU)\}")
+_SCOPE_ANY = re.compile(r"\{(U|WU|UC|UV|UK|SU)\}|\?")
+
 
 def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -138,19 +149,50 @@ class ScanStore:
     """Acceso a la base. Abre y cierra la conexión por operación: los escaneos
     son esporádicos y así no hay estado compartido entre hilos del worker."""
 
-    def __init__(self, path: Path | str = DEFAULT_DB_PATH, *, cipher: Cipher | None = None) -> None:
+    def __init__(self, path: Path | str = DEFAULT_DB_PATH, *, cipher: Cipher | None = None,
+                 owner: int | Callable[[], int | None] | None = None) -> None:
         self.path = Path(path)
         #: Sin clave configurada el cifrado queda inactivo y cada fila registra
         #: en qué modo se escribió (plan maestro §1.4).
         self.cipher = cipher if cipher is not None else cipher_from_env()
+        #: Modo PostgreSQL: solo con IDATA_SENTINEL_DATABASE_URL y una cuenta dueña.
+        #: Todas las cuentas comparten tablas, así que cada consulta se filtra por
+        #: `user_id` (marcas {U}, {WU}… en el SQL; en SQLite se eliminan).
+        self._owner = owner
+        self._pg = pg.database_url() if owner is not None else None
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
+        if self._pg:
+            return pg.connect(self._pg)  # type: ignore[return-value]
         conn = sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
         return conn
 
+    def _uid(self) -> int | None:
+        return self._owner() if callable(self._owner) else self._owner
+
+    def _q(self, conn, sql: str, params=()):
+        """Ejecuta `sql` añadiendo el filtro de la cuenta dueña en modo PostgreSQL."""
+        if not self._pg:
+            return conn.execute(_SCOPE_MARK.sub("", sql), params)
+        uid, it, out = self._uid(), iter(params), []
+
+        def rep(m):
+            tok = m.group(1)
+            if tok is None:
+                out.append(next(it))
+                return "?"
+            if tok in ("UC", "UK"):
+                return "user_id, "
+            out.append(uid)
+            return _SCOPE_SQL[tok]
+        return conn.execute(_SCOPE_ANY.sub(rep, sql), out)
+
     def initialize(self) -> None:
+        if self._pg:
+            pg.check_schema(self._pg)
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
@@ -177,9 +219,10 @@ class ScanStore:
         is_baseline = self.baseline(target) is None
 
         with self._connect() as conn:
-            cursor = conn.execute(
-                "INSERT INTO scans (target, mode, scanned_at, score, grade, findings, artifacts,"
-                " is_baseline, encrypted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            cursor = self._q(
+                conn,
+                "INSERT INTO scans ({UC}target, mode, scanned_at, score, grade, findings, artifacts,"
+                " is_baseline, encrypted) VALUES ({UV}?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     target, mode, scanned_at, score, grade,
                     self.cipher.encrypt(json.dumps(findings, ensure_ascii=False)),
@@ -217,14 +260,14 @@ class ScanStore:
 
     def baseline(self, target: str) -> ScanRecord | None:
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM scans WHERE target = ? AND is_baseline = 1 ORDER BY id DESC LIMIT 1",
+            row = self._q(
+                conn, "SELECT * FROM scans WHERE target = ?{U} AND is_baseline = 1 ORDER BY id DESC LIMIT 1",
                 (target,),
             ).fetchone()
         return self._row_to_scan(row) if row else None
 
     def latest_scan(self, target: str, *, before_id: int | None = None) -> ScanRecord | None:
-        query = "SELECT * FROM scans WHERE target = ?"
+        query = "SELECT * FROM scans WHERE target = ?{U}"
         params: list = [target]
         if before_id is not None:
             query += " AND id < ?"
@@ -232,34 +275,34 @@ class ScanStore:
         query += " ORDER BY id DESC LIMIT 1"
 
         with self._connect() as conn:
-            row = conn.execute(query, params).fetchone()
+            row = self._q(conn, query, params).fetchone()
         return self._row_to_scan(row) if row else None
 
     def set_baseline(self, target: str, scan_id: int) -> None:
         with self._connect() as conn:
-            conn.execute("UPDATE scans SET is_baseline = 0 WHERE target = ?", (target,))
-            conn.execute("UPDATE scans SET is_baseline = 1 WHERE id = ? AND target = ?", (scan_id, target))
+            self._q(conn, "UPDATE scans SET is_baseline = 0 WHERE target = ?{U}", (target,))
+            self._q(conn, "UPDATE scans SET is_baseline = 1 WHERE id = ? AND target = ?{U}", (scan_id, target))
 
     def history(self, target: str, *, limit: int = 30) -> list[ScanRecord]:
         """Orden cronológico ascendente: así se grafica la tendencia directamente."""
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM scans WHERE target = ? ORDER BY id DESC LIMIT ?", (target, limit)
+            rows = self._q(
+                conn, "SELECT * FROM scans WHERE target = ?{U} ORDER BY id DESC LIMIT ?", (target, limit)
             ).fetchall()
         return [self._row_to_scan(r) for r in reversed(rows)]
 
     def get_scan(self, scan_id: int) -> ScanRecord | None:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM scans WHERE id = ?", (scan_id,)).fetchone()
+            row = self._q(conn, "SELECT * FROM scans WHERE id = ?{U}", (scan_id,)).fetchone()
         return self._row_to_scan(row) if row else None
 
     def versions(self, target: str) -> list[dict]:
         """Versiones (análisis guardados) de un objetivo, de la más antigua a la más
         reciente, sin descifrar hallazgos: la versión n.º k es la k-ésima de la lista."""
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT id, mode, scanned_at, score, grade, is_baseline FROM scans"
-                " WHERE target = ? ORDER BY id ASC", (target,)
+            rows = self._q(
+                conn, "SELECT id, mode, scanned_at, score, grade, is_baseline FROM scans"
+                " WHERE target = ?{U} ORDER BY id ASC", (target,)
             ).fetchall()
         return [
             {"id": r["id"], "number": n, "mode": r["mode"], "scanned_at": r["scanned_at"],
@@ -271,8 +314,8 @@ class ScanStore:
 
     def get_priorities(self, name: str = DEFAULT_PROFILE) -> dict | None:
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT priorities, updated_at FROM priority_profiles WHERE name = ?", (name,)
+            row = self._q(
+                conn, "SELECT priorities, updated_at FROM priority_profiles WHERE name = ?{U}", (name,)
             ).fetchone()
         if row is None:
             return None
@@ -280,9 +323,10 @@ class ScanStore:
 
     def save_priorities(self, priorities: dict, *, name: str = DEFAULT_PROFILE, at: str | None = None) -> None:
         with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO priority_profiles (name, priorities, updated_at) VALUES (?, ?, ?)"
-                " ON CONFLICT(name) DO UPDATE SET priorities = excluded.priorities,"
+            self._q(
+                conn,
+                "INSERT INTO priority_profiles ({UC}name, priorities, updated_at) VALUES ({UV}?, ?, ?)"
+                " ON CONFLICT({UK}name) DO UPDATE SET priorities = excluded.priorities,"
                 " updated_at = excluded.updated_at",
                 (name, json.dumps(priorities, ensure_ascii=False, sort_keys=True), at or utcnow()),
             )
@@ -292,17 +336,22 @@ class ScanStore:
     ) -> bool:
         """Foto de las prioridades usadas por un análisis. Nunca sobrescribe."""
         with self._connect() as conn:
-            cursor = conn.execute(
-                "INSERT OR IGNORE INTO scan_priorities (scan_id, profile, priorities, saved_at)"
-                " VALUES (?, ?, ?, ?)",
-                (scan_id, profile, json.dumps(priorities, ensure_ascii=False, sort_keys=True), at or utcnow()),
+            values = (scan_id, profile, json.dumps(priorities, ensure_ascii=False, sort_keys=True), at or utcnow())
+            if self._pg:  # solo para un análisis de esta misma cuenta
+                cursor = self._q(conn, "INSERT OR IGNORE INTO scan_priorities (scan_id, profile, priorities, saved_at)"
+                                 " SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM scans WHERE id = ?{U})",
+                                 (*values, scan_id))
+            else:
+                cursor = conn.execute(
+                    "INSERT OR IGNORE INTO scan_priorities (scan_id, profile, priorities, saved_at)"
+                    " VALUES (?, ?, ?, ?)", values,
             )
         return cursor.rowcount > 0
 
     def scan_priorities(self, scan_id: int) -> dict | None:
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT profile, priorities, saved_at FROM scan_priorities WHERE scan_id = ?", (scan_id,)
+            row = self._q(
+                conn, "SELECT profile, priorities, saved_at FROM scan_priorities WHERE scan_id = ?{SU}", (scan_id,)
             ).fetchone()
         if row is None:
             return None
@@ -310,7 +359,7 @@ class ScanStore:
 
     def targets(self) -> list[str]:
         with self._connect() as conn:
-            rows = conn.execute("SELECT DISTINCT target FROM scans ORDER BY target").fetchall()
+            rows = self._q(conn, "SELECT DISTINCT target FROM scans{WU} ORDER BY target").fetchall()
         return [r["target"] for r in rows]
 
     # -- objetivos archivados ---------------------------------------------
@@ -318,41 +367,41 @@ class ScanStore:
     def active_targets(self) -> list[str]:
         """Objetivos con escaneos que no están archivados (lo que muestra la interfaz)."""
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT DISTINCT target FROM scans"
-                " WHERE target NOT IN (SELECT target FROM archived_targets) ORDER BY target"
+            rows = self._q(
+                conn, "SELECT DISTINCT target FROM scans"
+                " WHERE target NOT IN (SELECT target FROM archived_targets{WU}){U} ORDER BY target"
             ).fetchall()
         return [r["target"] for r in rows]
 
     def has_scans(self, target: str) -> bool:
         with self._connect() as conn:
-            row = conn.execute("SELECT 1 FROM scans WHERE target = ? LIMIT 1", (target,)).fetchone()
+            row = self._q(conn, "SELECT 1 FROM scans WHERE target = ?{U} LIMIT 1", (target,)).fetchone()
         return row is not None
 
     def archive_target(self, target: str, *, at: str | None = None) -> bool:
         """Oculta el objetivo sin tocar sus escaneos. Idempotente: devuelve False si ya estaba archivado."""
         with self._connect() as conn:
-            cursor = conn.execute(
-                "INSERT OR IGNORE INTO archived_targets (target, archived_at) VALUES (?, ?)",
+            cursor = self._q(
+                conn, "INSERT OR IGNORE INTO archived_targets ({UC}target, archived_at) VALUES ({UV}?, ?)",
                 (target, at or utcnow()),
             )
         return cursor.rowcount > 0
 
     def restore_target(self, target: str) -> bool:
         with self._connect() as conn:
-            cursor = conn.execute("DELETE FROM archived_targets WHERE target = ?", (target,))
+            cursor = self._q(conn, "DELETE FROM archived_targets WHERE target = ?{U}", (target,))
         return cursor.rowcount > 0
 
     def is_archived(self, target: str) -> bool:
         with self._connect() as conn:
-            row = conn.execute("SELECT 1 FROM archived_targets WHERE target = ?", (target,)).fetchone()
+            row = self._q(conn, "SELECT 1 FROM archived_targets WHERE target = ?{U}", (target,)).fetchone()
         return row is not None
 
     def archived_targets(self) -> list[tuple[str, str]]:
         """(objetivo, fecha de archivo), el más reciente primero."""
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT target, archived_at FROM archived_targets ORDER BY archived_at DESC"
+            rows = self._q(
+                conn, "SELECT target, archived_at FROM archived_targets{WU} ORDER BY archived_at DESC"
             ).fetchall()
         return [(r["target"], r["archived_at"]) for r in rows]
 
@@ -373,10 +422,11 @@ class ScanStore:
             raise ValueError(f"Cadencia inválida: {schedule!r}. Usa una de {sorted(SCHEDULES)}.")
         created_at = created_at or utcnow()
         with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO monitors (target, schedule, mode, webhook_url, created_at, active,"
-                " modules, notify_email) VALUES (?, ?, ?, ?, ?, 1, ?, ?)"
-                " ON CONFLICT(target) DO UPDATE SET schedule = excluded.schedule,"
+            self._q(
+                conn,
+                "INSERT INTO monitors ({UC}target, schedule, mode, webhook_url, created_at, active,"
+                " modules, notify_email) VALUES ({UV}?, ?, ?, ?, ?, 1, ?, ?)"
+                " ON CONFLICT({UK}target) DO UPDATE SET schedule = excluded.schedule,"
                 " mode = excluded.mode, webhook_url = excluded.webhook_url,"
                 " modules = excluded.modules, notify_email = excluded.notify_email, active = 1",
                 (target, schedule, mode, webhook_url, created_at, modules, notify_email),
@@ -395,26 +445,26 @@ class ScanStore:
 
     def get_monitor(self, target: str) -> MonitorRecord | None:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM monitors WHERE target = ?", (target,)).fetchone()
+            row = self._q(conn, "SELECT * FROM monitors WHERE target = ?{U}", (target,)).fetchone()
         return self._row_to_monitor(row) if row else None
 
     def list_monitors(self, *, only_active: bool = False) -> list[MonitorRecord]:
-        query = "SELECT * FROM monitors"
+        query = "SELECT * FROM monitors WHERE 1 = 1{U}"
         if only_active:
-            query += " WHERE active = 1"
+            query += " AND active = 1"
         query += " ORDER BY target"
         with self._connect() as conn:
-            rows = conn.execute(query).fetchall()
+            rows = self._q(conn, query).fetchall()
         return [self._row_to_monitor(r) for r in rows]
 
     def remove_monitor(self, target: str) -> bool:
         with self._connect() as conn:
-            cursor = conn.execute("DELETE FROM monitors WHERE target = ?", (target,))
+            cursor = self._q(conn, "DELETE FROM monitors WHERE target = ?{U}", (target,))
         return cursor.rowcount > 0
 
     def mark_monitor_run(self, target: str, *, at: str | None = None) -> None:
         with self._connect() as conn:
-            conn.execute("UPDATE monitors SET last_run_at = ? WHERE target = ?", (at or utcnow(), target))
+            self._q(conn, "UPDATE monitors SET last_run_at = ? WHERE target = ?{U}", (at or utcnow(), target))
 
     def due_monitors(self, *, now: str | None = None) -> list[MonitorRecord]:
         now = now or utcnow()

@@ -38,3 +38,19 @@ def owner_client(store, **kwargs) -> TestClient:
 
 def csrf_of(client: TestClient, path: str = "/") -> str:
     return re.search(r'name="csrf_token" value="([^"]+)"', client.get(path).text).group(1)
+
+
+def scan_store(path, **kwargs):
+    """Almacén de análisis para pruebas. En modo PostgreSQL de prueba
+    (IDATA_SENTINEL_TEST_PG=1) es el de la cuenta dueña de la base principal,
+    creada si aún no existe; si no, un archivo SQLite como siempre."""
+    import os
+
+    from idata_sentinel.storage.accounts import AccountStore, accounts_path_for
+    from idata_sentinel.storage.db import ScanStore
+    if os.environ.get("IDATA_SENTINEL_TEST_PG") != "1":
+        return ScanStore(path, **kwargs)
+    accounts = AccountStore(accounts_path_for(path))
+    owner = accounts.main_store_owner() or accounts.create_user(
+        email="admin@prueba.test", password=TEST_PASSWORD, role="admin", status="active", main_store=True)
+    return ScanStore(path, owner=owner.id, **kwargs)

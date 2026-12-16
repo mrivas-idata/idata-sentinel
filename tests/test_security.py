@@ -7,6 +7,7 @@ la base real ni se conecta a sitios externos.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import socket
 import sqlite3
@@ -31,6 +32,10 @@ from idata_sentinel.storage.accounts import (  # noqa: E402
 from idata_sentinel.storage.db import ScanStore  # noqa: E402
 from tests.auth_helpers import TEST_PASSWORD, csrf_of, login, make_user  # noqa: E402
 
+#: Con IDATA_SENTINEL_TEST_PG=1 las mismas pruebas corren contra PostgreSQL temporal (ver conftest).
+PG = os.environ.get("IDATA_SENTINEL_TEST_PG") == "1"
+sqlite_only = pytest.mark.skipif(PG, reason="comprueba archivos SQLite; en PostgreSQL no existen")
+
 A_SITE = "https://sitio-de-ana.test"
 A_SITE_2 = "https://segundo-de-ana.test"
 B_SITE = "https://sitio-de-beto.test"
@@ -44,7 +49,25 @@ def _finding(fid="hsts_missing", severity="high"):
 
 @pytest.fixture
 def store(tmp_path) -> ScanStore:
-    return ScanStore(tmp_path / "principal.db")
+    path = tmp_path / "principal.db"
+    if PG:  # mismo almacén que usa la app: el de la cuenta dueña de la base principal
+        accounts = AccountStore(accounts_path_for(path))
+        return ScanStore(path, owner=lambda: getattr(accounts.main_store_owner(), "id", None))
+    return ScanStore(path)
+
+
+def _store_of(store, user) -> ScanStore:
+    """Almacén de otra cuenta (archivo propio en SQLite; filtro por cuenta en PostgreSQL)."""
+    return ScanStore(user_store_path(store.path, user.db_file), owner=user.id if PG else None)
+
+
+def _db_bytes(app) -> bytes:
+    """Contenido guardado de cuentas, sesiones y enlaces (para comprobar que no hay secretos en claro)."""
+    if not PG:
+        return app.state.accounts.path.read_bytes()
+    with app.state.accounts._connect() as conn:
+        rows = [repr(tuple(r)) for t in ("users", "sessions", "reset_tokens") for r in conn.execute(f"SELECT * FROM {t}")]
+    return "\n".join(rows).encode()
 
 
 @pytest.fixture
@@ -119,15 +142,16 @@ def test_version_id_manipulation_cannot_reach_another_accounts_scan(app, store, 
     client = _client(app, beto)
     # Beto tiene su propio análisis n.º 1 en SU base; los ids de Ana no existen para él.
     client.app.state.accounts  # noqa: B018
-    beto_store = ScanStore(user_store_path(store.path, beto.db_file))
-    beto_store.record_scan(target=B_SITE, mode="passive", score=90, grade="A", findings=[])
+    beto_store = _store_of(store, beto)
+    own_scan = beto_store.record_scan(target=B_SITE, mode="passive", score=90, grade="A", findings=[])
     for version in (1, 2, 3, 999):
         r = client.get("/objetivo", params={"target": A_SITE, "version": version})
         assert r.status_code == 404
         assert "dato-privado-de-ana" not in r.text
     assert client.get("/objetivo/versiones", params={"target": A_SITE, "v": [1, 2]}).status_code == 404
-    # Y con su propio sitio, la versión 1 es la suya, no la de Ana.
-    own = client.get("/objetivo", params={"target": B_SITE, "version": 1})
+    # Y con su propio sitio, la versión es la suya, no la de Ana (en SQLite es el id 1;
+    # en PostgreSQL los ids son comunes a todas las cuentas).
+    own = client.get("/objetivo", params={"target": B_SITE, "version": own_scan.id})
     assert own.status_code == 200 and "dato-privado-de-ana" not in own.text
 
 
@@ -155,7 +179,7 @@ def test_priorities_are_per_account(app, store, ana, beto):
     r = client.post("/prioridades", data={"csrf_token": csrf_of(client), "p_cookies": "muy_alta"})
     assert r.status_code == 303
     assert store.get_priorities() is None                      # la base de Ana no cambió
-    beto_store = ScanStore(user_store_path(store.path, beto.db_file))
+    beto_store = _store_of(store, beto)
     assert beto_store.get_priorities()["priorities"]["cookies"] == "muy_alta"
 
 
@@ -189,8 +213,11 @@ def test_new_scan_is_saved_in_the_owners_store(app, store, ana, beto, _no_real_s
     assert r.status_code == 303
     used_store, job = _no_real_scans[-1]
     assert job.owner_id == beto.id
-    assert used_store.path == user_store_path(store.path, beto.db_file)
-    assert used_store.path != store.path
+    if PG:
+        assert used_store._uid() == beto.id and used_store is not app.state.main_store
+    else:
+        assert used_store.path == user_store_path(store.path, beto.db_file)
+        assert used_store.path != store.path
 
 
 def test_data_access_without_session_fails_closed(app):
@@ -199,6 +226,7 @@ def test_data_access_without_session_fails_closed(app):
         app.state.store.active_targets()
 
 
+@sqlite_only
 def test_account_data_files_are_separate(app, store, ana, beto):
     path = user_store_path(store.path, beto.db_file)
     _client(app, beto).get("/")
@@ -220,7 +248,10 @@ def test_account_store_path_rejects_traversal(tmp_path, bad):
 
 def test_every_data_route_requires_a_session(app, ana):
     anon = _client(app)
-    for path in ("/", "/nuevo", "/objetivo?target=x", "/prioridades", "/comparar", "/ayuda", "/cuenta",
+    # La portada sin sesión es la página pública de presentación, sin datos de cuentas.
+    home = anon.get("/")
+    assert home.status_code == 200 and 'id="como-funciona"' in home.text and "ana@prueba.test" not in home.text
+    for path in ("/nuevo", "/objetivo?target=x", "/prioridades", "/comparar", "/ayuda", "/cuenta",
                  "/admin/usuarios", "/escaneo/x", "/objetivo/historial?target=x"):
         assert anon.get(path).status_code == 307, path
     for path in ("/api/objetivo?target=x", "/api/escaneo/x", "/api/modulos"):
@@ -236,7 +267,7 @@ def test_login_sets_hardened_cookie_and_stores_only_a_hash(app, ana):
     cookie = next(h for h in r.headers.get_list("set-cookie") if h.startswith(SESSION_COOKIE + "="))
     assert "httponly" in cookie.lower() and "samesite=lax" in cookie.lower()
     token = client.cookies.get(SESSION_COOKIE)
-    raw = app.state.accounts.path.read_bytes()
+    raw = _db_bytes(app)
     assert token.encode() not in raw                            # solo el hash queda en la base
     assert TEST_PASSWORD.encode() not in raw
     assert client.get("/").status_code == 200
@@ -333,7 +364,7 @@ def test_logout_invalidates_the_session_on_the_server(app, ana):
     assert r.headers["location"] == "/ingresar?aviso=salida"
     replay = _client(app)
     replay.cookies.set(SESSION_COOKIE, old)                     # reutilizar la cookie copiada
-    assert replay.get("/").status_code == 307
+    assert replay.get("/nuevo").status_code == 307
 
 
 def test_logout_requires_csrf(app, ana):
@@ -344,13 +375,13 @@ def test_logout_requires_csrf(app, ana):
 
 def test_idle_and_absolute_session_expiry(app, ana):
     client = _client(app, ana)
-    with sqlite3.connect(app.state.accounts.path) as conn:
+    with app.state.accounts._connect() as conn:
         conn.execute("UPDATE sessions SET last_seen = ?", (time.time() - 3 * 3600,))
-    assert client.get("/").status_code == 307
+    assert client.get("/nuevo").status_code == 307
     client = _client(app, ana)
-    with sqlite3.connect(app.state.accounts.path) as conn:
+    with app.state.accounts._connect() as conn:
         conn.execute("UPDATE sessions SET created_at = ?, last_seen = ?", (time.time() - 13 * 3600, time.time()))
-    assert client.get("/").status_code == 307
+    assert client.get("/nuevo").status_code == 307
 
 
 def test_password_change_requires_current_password_and_closes_other_sessions(app, ana):
@@ -361,7 +392,7 @@ def test_password_change_requires_current_password_and_closes_other_sessions(app
     ok = first.post("/cuenta/clave", data={"csrf_token": csrf_of(first), "actual": TEST_PASSWORD,
                                            "nueva": "otra-frase-nueva-larga", "nueva2": "otra-frase-nueva-larga"})
     assert ok.status_code == 303
-    assert second.get("/").status_code == 307                   # la otra sesión quedó cerrada
+    assert second.get("/nuevo").status_code == 307                   # la otra sesión quedó cerrada
     assert first.get("/").status_code == 200                    # esta sigue con un token nuevo
     assert app.state.accounts.authenticate("ana@prueba.test", "otra-frase-nueva-larga")[0] is not None
 
@@ -371,7 +402,7 @@ def test_account_lockout_after_repeated_failures(app, ana):
         _real_login(_client(app), "ana@prueba.test", "clave-equivocada-123")
     locked = _real_login(_client(app), "ana@prueba.test", TEST_PASSWORD)
     assert locked.status_code == 401                            # ni la clave correcta entra mientras dure
-    with sqlite3.connect(app.state.accounts.path) as conn:
+    with app.state.accounts._connect() as conn:
         conn.execute("UPDATE users SET locked_until = 0")
     assert _real_login(_client(app), "ana@prueba.test", TEST_PASSWORD).status_code == 303
 
@@ -386,7 +417,7 @@ def test_disabled_account_loses_its_sessions(app, ana, beto):
     client = _client(app, beto)
     assert client.get("/").status_code == 200
     app.state.accounts.set_status(beto.id, "disabled")
-    assert client.get("/").status_code == 307
+    assert client.get("/nuevo").status_code == 307
     assert _real_login(_client(app), "beto@prueba.test", TEST_PASSWORD).status_code == 401
 
 
@@ -447,6 +478,7 @@ def test_closed_registration(store):
     assert _client(app).get("/registro").headers["location"] == "/ingresar"
 
 
+@sqlite_only  # datos previos sin cuenta: solo existe en instalaciones SQLite
 def test_local_first_run_is_a_plain_account_form_without_key(store):
     """Instalación local, navegador en el mismo equipo: solo correo y contraseña."""
     store.record_scan(target=A_SITE, mode="passive", score=60, grade="D", findings=[_finding()])
@@ -481,6 +513,7 @@ def test_published_first_run_needs_the_key_even_locally(store):
     assert 'name="setup_key"' in local.get("/configuracion-inicial").text
 
 
+@sqlite_only  # datos previos sin cuenta: solo existe en instalaciones SQLite
 def test_first_run_setup_needs_the_console_key_and_assigns_existing_data(store):
     store.record_scan(target=A_SITE, mode="passive", score=60, grade="D", findings=[_finding()])
     app = create_app(store=store, https=True)
@@ -490,7 +523,7 @@ def test_first_run_setup_needs_the_console_key_and_assigns_existing_data(store):
     client = TestClient(app, base_url="https://testserver", follow_redirects=False)
     page = client.get("/configuracion-inicial").text
     assert webapp.SETUP_KEY_FILENAME in page and key not in page  # se indica dónde está, nunca la clave
-    assert client.get("/").headers["location"] == "/ingresar"
+    assert 'id="como-funciona"' in client.get("/").text            # portada pública
     assert client.get("/ingresar").headers["location"] == "/configuracion-inicial"
     data = {"email": "admin@prueba.test", "password": "frase-larga-de-admin", "password2": "frase-larga-de-admin"}
     bad = client.post("/configuracion-inicial", data={**data, "setup_key": "incorrecta",
@@ -519,7 +552,7 @@ def test_non_admin_cannot_reach_user_administration(app, ana, beto):
 
 
 def test_admin_cannot_read_other_accounts_data(app, store, ana, beto):
-    ScanStore(user_store_path(store.path, beto.db_file)).record_scan(
+    _store_of(store, beto).record_scan(
         target=B_SITE, mode="passive", score=90, grade="A", findings=[])
     admin = _client(app, ana)
     assert admin.get("/objetivo", params={"target": B_SITE}).status_code == 404
@@ -539,13 +572,13 @@ def test_password_reset_link_is_single_use_and_closes_sessions(app, ana, beto):
     admin = _client(app, ana)
     page = admin.post(f"/admin/usuarios/{beto.id}/restablecer", data={"csrf_token": csrf_of(admin)}).text
     token = re.search(r"/restablecer\?token=([A-Za-z0-9_-]+)", page).group(1)
-    assert token.encode() not in app.state.accounts.path.read_bytes()
+    assert token.encode() not in _db_bytes(app)
     client = _client(app)
     form = _pre_csrf(client, f"/restablecer?token={token}")
     r = client.post("/restablecer", data={"token": token, "password": "nueva-frase-de-beto",
                                           "password2": "nueva-frase-de-beto", "csrf_token": form})
     assert r.status_code == 303
-    assert beto_client.get("/").status_code == 307
+    assert beto_client.get("/nuevo").status_code == 307
     assert _client(app).get(f"/restablecer?token={token}").status_code == 400   # ya usado
     assert _real_login(_client(app), "beto@prueba.test", "nueva-frase-de-beto").status_code == 303
 

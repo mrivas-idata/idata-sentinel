@@ -14,7 +14,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 from fastapi.testclient import TestClient  # noqa: E402
 
 from idata_sentinel.interfaces.webapp import create_app  # noqa: E402
-from tests.auth_helpers import owner_client  # noqa: E402
+from tests.auth_helpers import scan_store, owner_client  # noqa: E402
 from idata_sentinel.scoring import custom_score  # noqa: E402
 from idata_sentinel.storage.db import ScanStore  # noqa: E402
 
@@ -31,7 +31,7 @@ def F(fid, severity="high", category="HTTP Headers", rec="Corregir"):
 
 @pytest.fixture
 def store(tmp_path) -> ScanStore:
-    s = ScanStore(tmp_path / "layout.db")
+    s = scan_store(tmp_path / "layout.db")
     s.record_scan(target=A, mode="passive", score=60, grade="D", artifacts={},
                   findings=[F("hsts_short", rec=LONG), F("csp_missing", "medium")], scanned_at="2026-12-01T10:00:00+00:00")
     s.record_scan(target=B, mode="passive", score=70, grade="C", artifacts={},

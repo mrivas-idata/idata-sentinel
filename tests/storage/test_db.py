@@ -4,13 +4,14 @@ import pytest
 
 from idata_sentinel.storage.db import MonitorRecord, ScanStore
 from idata_sentinel.storage.retention import apply_retention
+from tests.auth_helpers import scan_store  # noqa: E402
 
 TARGET = "https://cliente.test"
 
 
 @pytest.fixture
 def store(tmp_path) -> ScanStore:
-    return ScanStore(tmp_path / "test.db")
+    return scan_store(tmp_path / "test.db")
 
 
 def _finding(fid: str, *, status="fail", severity="high") -> dict:

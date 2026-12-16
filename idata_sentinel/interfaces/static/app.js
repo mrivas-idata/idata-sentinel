@@ -247,7 +247,44 @@
           if (n) { e.preventDefault(); activate(n, true); }
         });
       });
-      activate(tabs[0], false);
+      // Si la dirección trae un ancla (#niveles, #costos…), abre la pestaña que la contiene.
+      var start = tabs[0];
+      var target = null;
+      try { target = location.hash ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null; } catch (e) { target = null; }
+      if (target) {
+        tabs.forEach(function (t) {
+          var panel = document.getElementById(t.getAttribute("aria-controls"));
+          if (panel && (panel === target || panel.contains(target))) start = t;
+        });
+      }
+      activate(start, false);
+    });
+  }
+
+  /* ---------- botones que muestran u ocultan un bloque ---------- */
+  function initToggles() {
+    $$("[data-toggle-target]").forEach(function (btn) {
+      var box = document.getElementById(btn.getAttribute("data-toggle-target"));
+      if (!box) return;
+      btn.addEventListener("click", function () {
+        box.hidden = !box.hidden;
+        btn.setAttribute("aria-expanded", box.hidden ? "false" : "true");
+      });
+    });
+  }
+
+  /* ---------- campos que dependen de una lista (solo se ocultan; se siguen enviando) ---------- */
+  function initShowSwitch() {
+    $$("select[data-show-switch]").forEach(function (sel) {
+      var form = sel.closest("form");
+      if (!form) return;
+      function sync() {
+        $$("[data-show-when]", form).forEach(function (f) {
+          f.hidden = f.getAttribute("data-show-when").split(/\s+/).indexOf(sel.value) < 0;
+        });
+      }
+      sel.addEventListener("change", sync);
+      sync();
     });
   }
 
@@ -798,9 +835,28 @@
 
   function ready(fn) { if (document.readyState !== "loading") fn(); else document.addEventListener("DOMContentLoaded", fn); }
   ready(function () {
-    initTheme(); initMenus(); initTabs(); initFindings(); initScrollSpy(); initTargetActions();
+    initTheme(); initMenus(); initTabs(); initToggles(); initShowSwitch(); initFindings(); initScrollSpy(); initTargetActions();
     initTables(); initScanForm(); initJobStatus(); initPrint(); bindCopy(document);
     initExplain(); initHelpCenter(); initPriorities(); initCompareForm(); initCompareFilters(); initTrack();
-    initVersionTimeline(); initVersionPick();
+    initVersionTimeline(); initVersionPick(); initCreditCost();
   });
+
+  /* Costo en créditos del análisis elegido (el servidor vuelve a calcularlo al iniciar). */
+  function initCreditCost() {
+    var box = document.querySelector("[data-credit-cost]");
+    if (!box) return;
+    var form = box.closest("form") || document;
+    var costs; try { costs = JSON.parse(box.getAttribute("data-credit-cost")); } catch (e) { return; }
+    var out = box.querySelector("[data-credit-value]");
+    function update() {
+      var mode = form.querySelector('input[name="mode"]:checked');
+      var mods = form.querySelector('input[name="modules"]:checked');
+      var key = (mode ? mode.value : "passive") + "|" + (mods ? mods.value : "all");
+      if (out && key in costs) out.textContent = costs[key];
+    }
+    form.addEventListener("change", function (e) {
+      if (e.target && (e.target.name === "mode" || e.target.name === "modules")) update();
+    });
+    update();
+  }
 })();

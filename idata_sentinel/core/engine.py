@@ -7,6 +7,7 @@ dependa de `modules/`.
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 from urllib.parse import urlparse
@@ -120,6 +121,9 @@ class Engine:
         self._modules: dict[str, ScanModule] = {}
         self.rate_limiter = RateLimiter(min_interval=rate_limit_seconds)
         self.authorization_gate = AuthorizationGate()
+        #: Consumo del último análisis (tiempo y peticiones por módulo). Solo se
+        #: usa para estimar el costo en créditos; no forma parte del resultado.
+        self.last_metrics: dict = {"modules": {}, "requests": 0}
 
     def register_module(self, module: ScanModule) -> None:
         self._modules[module.name] = module
@@ -180,10 +184,16 @@ class Engine:
                 active_acknowledged=active_acknowledged,
                 client_session=client_session,
             )
+            metrics = self.last_metrics = {"modules": {}, "requests": http.total_requests}
             for module in selected:
                 params.previous_findings = list(accumulated)
                 params.module_artifacts = dict(artifacts)
+                t0, r0 = time.monotonic(), http.total_requests
                 output = await module.run(params)
+                metrics["modules"][module.name] = {
+                    "seconds": round(time.monotonic() - t0, 3), "requests": http.total_requests - r0,
+                }
+                metrics["requests"] = http.total_requests
                 findings = output.findings if isinstance(output, ModuleOutput) else output
                 results[module.name] = findings
                 by_domain.setdefault(module_domain(module), {})[module.name] = findings

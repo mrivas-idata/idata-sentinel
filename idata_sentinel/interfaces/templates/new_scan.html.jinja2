@@ -115,7 +115,13 @@
             <div><dt>Sitio</dt><dd data-summary="target">{{ form.target or "Sin definir" }}</dd></div>
             <div><dt>Tipo</dt><dd data-summary="mode">{{ "Auditoría autorizada" if form.mode == "audit" else "Análisis pasivo" }}</dd></div>
             <div><dt>Módulos</dt><dd data-summary="modules">Todos los módulos</dd></div>
+            {% set cq = credit_quotes() %}
+            <div><dt>Costo</dt><dd data-credit-cost='{{ cq.costs | tojson }}' aria-live="polite">
+              <strong data-credit-value>{{ cq.costs[("audit" if form.mode == "audit" else "passive") ~ "|all"] }}</strong> créditos
+              {% if user %}<span class="muted small">· tienes {{ credit_balance(user.id) }}</span>{% endif %}</dd></div>
           </dl>
+          <p class="hint small">{% if not cq.enforced %}Fase de prueba: por ahora no se descuenta del saldo.{% else %}Se cobra solo si el análisis termina bien.{% endif %}
+            {% if cq.rescan_pct %}Si el sitio ya fue analizado, tiene {{ cq.rescan_pct }} % de descuento.{% endif %}</p>
           <label class="check" style="margin-top: 16px; font-size: 13px;">
             <input type="checkbox" name="record" value="1" checked>
             <span>Guardar el resultado y compararlo con la línea base</span>

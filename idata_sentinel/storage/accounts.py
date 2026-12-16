@@ -29,6 +29,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from idata_sentinel.storage import pg
+
 MAIN_STORE = "__principal__"
 _USER_DB_RE = re.compile(r"^u[0-9]{1,12}\.db$")
 
@@ -200,12 +202,19 @@ class AccountError(Exception):
 class AccountStore:
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
+        #: Con IDATA_SENTINEL_DATABASE_URL, las cuentas viven en PostgreSQL (Supabase).
+        self._pg = pg.database_url()
+        if self._pg:
+            pg.check_schema(self._pg)
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
         restrict_permissions(self.path)
 
     def _connect(self) -> sqlite3.Connection:
+        if self._pg:
+            return pg.connect(self._pg)  # type: ignore[return-value]
         conn = sqlite3.connect(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
@@ -279,6 +288,30 @@ class AccountStore:
             conn.execute("UPDATE users SET status = ? WHERE id = ?", (status, user_id))
             if status != "active":
                 conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+
+    def set_role(self, user_id: int, role: str) -> None:
+        """Cambia el rol y cierra las sesiones abiertas: los permisos nuevos rigen al volver a entrar."""
+        if role not in ("user", "admin"):
+            raise ValueError("rol inválido")
+        with self._connect() as conn:
+            conn.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+
+    def count_pending(self) -> int:
+        """Cuentas registradas que esperan aprobación de la administración."""
+        with self._connect() as conn:
+            return conn.execute("SELECT COUNT(*) FROM users WHERE status = 'pending'").fetchone()[0]
+
+    def admin_emails(self) -> list[str]:
+        """Correos de las cuentas administradoras activas (destino de los avisos)."""
+        with self._connect() as conn:
+            return [r["email"] for r in conn.execute(
+                "SELECT email FROM users WHERE role = 'admin' AND status = 'active' ORDER BY id")]
+
+    def count_admins(self, *, only_active: bool = True) -> int:
+        sql = "SELECT COUNT(*) FROM users WHERE role = 'admin'" + (" AND status = 'active'" if only_active else "")
+        with self._connect() as conn:
+            return conn.execute(sql).fetchone()[0]
 
     def set_password(self, user_id: int, password: str) -> None:
         user = self.get_user(user_id)

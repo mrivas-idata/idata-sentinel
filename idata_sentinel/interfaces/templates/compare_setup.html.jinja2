@@ -79,6 +79,9 @@
         <div class="panel-body">
           <p class="compare-count"><strong data-compare-count>{{ preselected | length }}</strong> sitio(s) elegido(s)</p>
           <p class="hint">Mínimo 2 y máximo {{ max_sites }} sitios por comparación.</p>
+          {% set cq = credit_quotes() %}
+          <p class="hint">Costo: cada sitio <strong>nuevo</strong> se analiza completo y consume <strong>{{ cq.compare_new }} créditos</strong>;
+            los sitios ya analizados no consumen.{% if not cq.enforced %} Fase de prueba: por ahora no se descuenta del saldo.{% endif %}</p>
         </div>
         <div class="panel-foot">
           <button class="btn btn-block" type="submit">{{ ui.icon("compare", "icon-sm") }} Comparar</button>

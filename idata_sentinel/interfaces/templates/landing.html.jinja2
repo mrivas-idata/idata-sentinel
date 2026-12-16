@@ -1,0 +1,438 @@
+{% import "components.html.jinja2" as ui %}
+{% autoescape true %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="IDATA Sentinel: diagnóstico de seguridad web y protección de datos personales, con resultados claros y recomendaciones para corregir.">
+<meta name="theme-color" content="#0b1220">
+<title>IDATA Sentinel — Seguridad web clara y accionable</title>
+<link rel="stylesheet" href="/static/landing.css?v={{ asset_v }}">
+<script nonce="{{ csp_nonce }}">document.documentElement.classList.add("js");</script>
+</head>
+<body>
+<a class="l-skip" href="#contenido">Saltar al contenido</a>
+{{ ui.sprite() }}
+{% macro logo() %}{% autoescape true %}
+  <span class="l-brand">
+    <span class="l-logo">{% if branding.logo_data_uri %}<img src="{{ branding.logo_data_uri }}" alt="IDATA" width="34" height="34">{% else %}{{ ui.icon("shield") }}{% endif %}</span>
+    <span class="l-word">IDATA <b>SENTINEL</b></span>
+  </span>
+{% endautoescape %}{% endmacro %}
+
+<header class="l-nav" data-l-nav>
+  <div class="l-progress" aria-hidden="true"><i></i></div>
+  <div class="l-wrap l-nav-in">
+    <a href="#inicio" class="l-home" aria-label="IDATA Sentinel, ir al inicio">{{ logo() }}</a>
+    <nav id="l-menu" class="l-menu" aria-label="Secciones">
+      <a href="#inicio" data-spy="inicio">Inicio</a>
+      <a href="#caracteristicas" data-spy="caracteristicas">Características</a>
+      <a href="#como-funciona" data-spy="como-funciona">Cómo funciona</a>
+      <a href="#beneficios" data-spy="beneficios">Beneficios</a>
+      <a href="#contacto" data-spy="contacto">Contacto</a>
+      <a href="/ingresar" class="l-btn l-btn-primary l-menu-cta">Ingresar a la plataforma</a>
+    </nav>
+    <a href="/ingresar" class="l-btn l-btn-primary l-nav-cta">Ingresar</a>
+    <button class="l-burger" type="button" aria-expanded="false" aria-controls="l-menu" data-l-burger>
+      <span class="sr">Abrir menú</span>{{ ui.icon("menu") }}
+    </button>
+  </div>
+</header>
+
+<main id="contenido" tabindex="-1">
+<!-- Hero -->
+<section class="l-hero" id="inicio" data-hero>
+  <div class="l-aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i><i class="a3"></i></div>
+  <div class="l-wrap l-hero-in">
+    <div class="l-hero-copy">
+      <p class="l-eyebrow reveal"><span class="l-pulse" aria-hidden="true"></span>{{ ui.icon("shield", "icon-sm") }} Seguridad web · Ley 21.719</p>
+      <h1 class="reveal">Descubre qué tan protegido está tu sitio web, <span class="l-grad">explicado en palabras simples</span>.</h1>
+      <p class="l-lead reveal">IDATA Sentinel revisa la seguridad de un sitio y su manejo de datos personales, clasifica lo que encuentra por gravedad y te indica qué corregir primero.</p>
+      <div class="l-actions reveal">
+        <a href="#que-es" class="l-btn l-btn-light">Conocer Sentinel</a>
+        <a href="/ingresar" class="l-btn l-btn-outline">Ingresar a la plataforma <span class="l-arrow">{{ ui.icon("arrow", "icon-sm") }}</span></a>
+      </div>
+      <ul class="l-trust reveal">
+        <li>{{ ui.icon("eye", "icon-sm") }} Análisis pasivo por defecto</li>
+        <li>{{ ui.icon("lock", "icon-sm") }} Resultados cifrados</li>
+        <li>{{ ui.icon("layers", "icon-sm") }} Cada cuenta ve solo sus datos</li>
+      </ul>
+    </div>
+
+    <div class="l-mock-wrap reveal" data-tilt>
+      <figure class="l-mock" aria-label="Vista ilustrativa de un resultado de Sentinel">
+        <div class="l-mock-bar"><i></i><i></i><i></i><span>Resultado del análisis</span><em class="l-live"><span></span>Completado</em></div>
+        <div class="l-mock-body">
+          <div class="l-mock-score">
+            <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="50" class="trk"/><circle cx="60" cy="60" r="50" class="val" pathLength="100"/></svg>
+            <div><b data-count="72">72</b><small>de 100</small></div>
+            <span class="l-chip">Nota C</span>
+          </div>
+          <div class="l-mock-side">
+            <p class="l-mock-title">Hallazgos por gravedad</p>
+            <div class="l-sev"><span>Crítica</span><i style="--w:8%;--c:#ef4444"></i><b>1</b></div>
+            <div class="l-sev"><span>Alta</span><i style="--w:22%;--c:#f97316"></i><b>3</b></div>
+            <div class="l-sev"><span>Media</span><i style="--w:44%;--c:#eab308"></i><b>6</b></div>
+            <div class="l-sev"><span>Baja</span><i style="--w:30%;--c:#38bdf8"></i><b>4</b></div>
+          </div>
+          <div class="l-mock-fix">
+            <p class="l-mock-title">{{ ui.icon("wrench", "icon-sm") }} Qué corregir primero</p>
+            <ol><li>Activar la conexión segura obligatoria (HSTS)</li><li>Definir una política de contenido (CSP)</li><li>Proteger las cookies de sesión</li></ol>
+          </div>
+        </div>
+        <figcaption>Ejemplo ilustrativo: los valores no corresponden a un sitio real.</figcaption>
+      </figure>
+    </div>
+  </div>
+  <a href="#que-es" class="l-scroll" aria-label="Bajar a la siguiente sección"><span></span></a>
+</section>
+
+<!-- Qué es -->
+<section class="l-section" id="que-es" data-light>
+  <div class="l-wrap l-about">
+    <div class="reveal">
+      <p class="l-kicker">¿Qué es Sentinel?</p>
+      <h2>Un diagnóstico de seguridad web que cualquier persona puede entender</h2>
+    </div>
+    <div class="l-about-text">
+      <p class="reveal">Sentinel es una plataforma de IDATA que <strong>analiza sitios web para detectar vulnerabilidades y riesgos</strong>: configuraciones inseguras, información expuesta, tecnologías con fallas conocidas y señales sobre el tratamiento de datos personales.</p>
+      <p class="reveal">Cada resultado explica <strong>qué se detectó, por qué importa y cómo solucionarlo</strong>, con el detalle técnico disponible para quien lo necesite.</p>
+      <p class="l-note reveal">{{ ui.icon("info", "icon-sm") }} Sentinel solo debe usarse sobre sitios propios o con autorización expresa del titular (Ley 21.459). Sus resultados son un diagnóstico, no una certificación.</p>
+    </div>
+  </div>
+</section>
+
+<!-- Demostración del producto (datos de ejemplo) -->
+<section class="l-section l-demo-sec" id="demo" data-light>
+  <div class="l-wrap">
+    <div class="l-head reveal">
+      <p class="l-kicker">Demostración</p>
+      <h2>Así se vive un análisis en Sentinel</h2>
+      <p>Recorrido animado con <strong>datos de ejemplo</strong>: no corresponde a ningún sitio ni auditoría real.</p>
+    </div>
+
+    <div class="l-demo reveal" data-demo>
+      <div class="l-demo-ctrl">
+        <div class="l-demo-tabs" role="tablist" aria-label="Etapas de la demostración">
+          <button type="button" role="tab" id="dt-0" aria-controls="dp-0" aria-selected="true" data-demo-tab="0"><span class="n">1</span>Análisis en curso<i class="bar"></i></button>
+          <button type="button" role="tab" id="dt-1" aria-controls="dp-1" aria-selected="false" tabindex="-1" data-demo-tab="1"><span class="n">2</span>Resultados<i class="bar"></i></button>
+          <button type="button" role="tab" id="dt-2" aria-controls="dp-2" aria-selected="false" tabindex="-1" data-demo-tab="2"><span class="n">3</span>Hallazgos y soluciones<i class="bar"></i></button>
+        </div>
+        <button type="button" class="l-demo-play" data-demo-play aria-pressed="false"><span class="sr">Pausar la demostración</span><span aria-hidden="true" class="ico-pause">❚❚</span><span aria-hidden="true" class="ico-play">▶</span></button>
+      </div>
+
+      <div class="l-demo-win">
+        <div class="l-demo-top"><i></i><i></i><i></i><span class="url">ejemplo-demo.cl</span><span class="l-demo-badge">Datos de ejemplo</span></div>
+
+        <!-- 1. En curso: mismas etapas que la pantalla de estado real -->
+        <div class="l-demo-panel is-on" id="dp-0" role="tabpanel" aria-labelledby="dt-0" data-demo-panel="0">
+          <div class="l-run-head">
+            <span class="l-spin" aria-hidden="true"></span>
+            <div><p class="l-run-title">Analizando ejemplo-demo.cl</p><p class="l-run-sub">Modo pasivo · solo observa lo que el sitio muestra públicamente</p></div>
+            <b class="l-run-pct" data-demo-pct>0%</b>
+          </div>
+          <div class="l-run-track"><i data-demo-bar></i></div>
+          <ol class="l-run-steps">
+            <li data-demo-step><span class="st"></span>Preparación y reglas del sitio (robots.txt)</li>
+            <li data-demo-step><span class="st"></span>Vulnerabilidades: cabeceras, TLS, cookies, archivos expuestos</li>
+            <li data-demo-step><span class="st"></span>Inventario de activos y subdominios</li>
+            <li data-demo-step><span class="st"></span>Datos personales y Ley 21.719</li>
+            <li data-demo-step><span class="st"></span>Guardado del resultado</li>
+          </ol>
+        </div>
+
+        <!-- 2. Resultados -->
+        <div class="l-demo-panel" id="dp-1" role="tabpanel" aria-labelledby="dt-1" data-demo-panel="1" hidden>
+          <div class="l-res">
+            <div class="l-res-score">
+              <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="50" class="trk"/><circle cx="60" cy="60" r="50" class="val" pathLength="100"/></svg>
+              <div><b>64</b><small>de 100</small></div>
+              <span class="l-chip">Nota D</span>
+            </div>
+            <div class="l-res-sev">
+              <p class="l-mock-title">Hallazgos por gravedad</p>
+              <div class="l-sev"><span>Crítica</span><i style="--w:0%;--c:#ef4444"></i><b>0</b></div>
+              <div class="l-sev"><span>Alta</span><i style="--w:28%;--c:#f97316"></i><b>2</b></div>
+              <div class="l-sev"><span>Media</span><i style="--w:70%;--c:#eab308"></i><b>5</b></div>
+              <div class="l-sev"><span>Baja</span><i style="--w:42%;--c:#38bdf8"></i><b>3</b></div>
+            </div>
+            <div class="l-res-evo">
+              <p class="l-mock-title">Evolución frente a análisis anteriores</p>
+              <svg viewBox="0 0 300 90" aria-hidden="true"><line x1="0" y1="18" x2="300" y2="18" class="g"/><line x1="0" y1="54" x2="300" y2="54" class="g"/><polyline points="10,70 150,50 290,34" class="ln"/><circle cx="10" cy="70" r="4"/><circle cx="150" cy="50" r="4"/><circle cx="290" cy="34" r="5" class="last"/></svg>
+              <p class="l-res-note"><span class="up">+7 puntos</span> desde el análisis anterior</p>
+            </div>
+            <div class="l-res-law">
+              <p class="l-mock-title">Ley 21.719 · estado por principio</p>
+              <ul><li class="ok">Licitud del tratamiento</li><li class="warn">Información al titular</li><li class="ok">Finalidad y transferencias</li><li class="ok">Proporcionalidad y minimización</li><li class="bad">Seguridad del tratamiento</li></ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Hallazgos con su solución -->
+        <div class="l-demo-panel" id="dp-2" role="tabpanel" aria-labelledby="dt-2" data-demo-panel="2" hidden>
+          <ul class="l-finds">
+            <li class="is-open"><span class="sev s-high">Alta</span><div><b>Biblioteca JavaScript con fallas públicas conocidas (CVE)</b><small>Vulnerabilidades · jQuery 1.12.4</small>
+              <p class="fx">{{ ui.icon("wrench", "icon-sm") }} Actualizar jQuery a una versión vigente y retirar la anterior.</p></div></li>
+            <li><span class="sev s-high">Alta</span><div><b>La cookie de sesión puede viajar sin cifrar</b><small>Cookies · falta el atributo Secure</small>
+              <p class="fx">{{ ui.icon("wrench", "icon-sm") }} Marcar la cookie como Secure y HttpOnly.</p></div></li>
+            <li><span class="sev s-med">Media</span><div><b>El sitio no obliga a usar conexión segura</b><small>Cabeceras · HSTS ausente</small>
+              <p class="fx">{{ ui.icon("wrench", "icon-sm") }} Activar HSTS con una duración mínima de un año.</p></div></li>
+            <li><span class="sev s-low">Baja</span><div><b>El servidor anuncia su versión</b><small>Exposición de información</small>
+              <p class="fx">{{ ui.icon("wrench", "icon-sm") }} Ocultar la versión en la cabecera Server.</p></div></li>
+          </ul>
+        </div>
+      </div>
+      <p class="l-demo-cap">Demostración ilustrativa. En la plataforma cada hallazgo incluye además su evidencia técnica y su impacto.</p>
+    </div>
+  </div>
+</section>
+
+<!-- Características -->
+<section class="l-section l-alt" id="caracteristicas" data-light>
+  <div class="l-wrap">
+    <div class="l-head reveal">
+      <p class="l-kicker">Características</p>
+      <h2>Todo lo necesario para entender la seguridad de un sitio</h2>
+      <p>Funciones disponibles hoy en la plataforma.</p>
+    </div>
+    <div class="l-bento">
+      <article class="l-feat l-feat-big reveal" data-tone="blue" data-spot>
+        <span class="l-ico">{{ ui.icon("shield") }}</span>
+        <h3>Análisis de seguridad web</h3>
+        <p>Revisa la conexión segura (TLS), las cabeceras de protección del navegador, las cookies, los métodos permitidos y los archivos que no deberían estar públicos.</p>
+        <ul class="l-tags"><li>Cabeceras</li><li>TLS</li><li>Cookies</li><li>DNS y correo</li><li>Subdominios</li></ul>
+      </article>
+      <article class="l-feat reveal" data-tone="orange" data-spot>
+        <span class="l-ico">{{ ui.icon("alert") }}</span>
+        <h3>Identificación de vulnerabilidades</h3>
+        <p>Detecta tecnologías y versiones con fallas públicas conocidas (CVE) e información técnica expuesta.</p>
+      </article>
+      <article class="l-feat reveal" data-tone="purple" data-spot>
+        <span class="l-ico">{{ ui.icon("scale") }}</span>
+        <h3>Evaluación de riesgos</h3>
+        <p>Puntuación de 0 a 100, nota de la A a la F y cada hallazgo clasificado de crítico a informativo.</p>
+      </article>
+      <article class="l-feat reveal" data-tone="green" data-spot>
+        <span class="l-ico">{{ ui.icon("eye") }}</span>
+        <h3>Protección de datos personales</h3>
+        <p>Rastreadores sin consentimiento, cookies de terceros y presencia de política de privacidad.</p>
+      </article>
+      <article class="l-feat reveal" data-tone="cyan" data-spot>
+        <span class="l-ico">{{ ui.icon("flag") }}</span>
+        <h3>Cumplimiento normativo</h3>
+        <p>Señales técnicas asociadas a los principios de la Ley 21.719, con estado por principio.</p>
+      </article>
+      <article class="l-feat reveal" data-tone="blue" data-spot>
+        <span class="l-ico">{{ ui.icon("print") }}</span>
+        <h3>Informes y resultados</h3>
+        <p>Informe ejecutivo o detallado que puedes descargar en PDF o imprimir, con el historial de versiones del sitio.</p>
+      </article>
+      <article class="l-feat l-feat-wide reveal" data-tone="green" data-spot>
+        <span class="l-ico">{{ ui.icon("wrench") }}</span>
+        <div>
+          <h3>Recomendaciones de solución</h3>
+          <p>Cada hallazgo incluye cómo corregirlo y Sentinel calcula qué arreglos mejoran más la puntuación. Además puedes ajustar tus propias prioridades sin alterar la gravedad técnica.</p>
+        </div>
+      </article>
+    </div>
+
+    <h3 class="l-tools-title reveal">Más herramientas de la plataforma</h3>
+    <ul class="l-tools">
+      <li class="reveal" data-spot><span class="l-ico">{{ ui.icon("compare") }}</span><div><b>Comparar sitios</b><p>Pon de 2 a 8 sitios lado a lado y ve cuál está mejor protegido y en qué.</p></div></li>
+      <li class="reveal" data-spot><span class="l-ico">{{ ui.icon("download") }}</span><div><b>Descargar el informe en PDF</b><p>Versión ejecutiva para la gerencia o detallada para el equipo técnico, lista para enviar.</p></div></li>
+      <li class="reveal" data-spot><span class="l-ico">{{ ui.icon("history") }}</span><div><b>Historial de cada hallazgo</b><p>Muestra qué sigue activo, qué se solucionó y qué volvió a aparecer entre un análisis y otro.</p></div></li>
+      <li class="reveal" data-spot><span class="l-ico">{{ ui.icon("layers") }}</span><div><b>Versiones del análisis</b><p>Cada nuevo análisis de un sitio queda guardado y puedes revisar las versiones anteriores.</p></div></li>
+      <li class="reveal" data-spot><span class="l-ico">{{ ui.icon("sliders") }}</span><div><b>Prioridades propias</b><p>Indica qué te importa más y ve el efecto antes de guardarlo, sin cambiar la gravedad técnica.</p></div></li>
+      <li class="reveal" data-spot><span class="l-ico">{{ ui.icon("target") }}</span><div><b>Dos modos de análisis</b><p>Pasivo, que solo observa lo público, o auditoría autorizada para tus propios activos.</p></div></li>
+      <li class="reveal" data-spot><span class="l-ico">{{ ui.icon("restore") }}</span><div><b>Eliminar y restaurar</b><p>Quita un sitio de tu panel y recupéralo después si lo necesitas.</p></div></li>
+      <li class="reveal" data-spot><span class="l-ico">{{ ui.icon("lock") }}</span><div><b>Cuentas protegidas</b><p>Cada cuenta ve solo sus propios sitios; los datos se guardan cifrados.</p></div></li>
+    </ul>
+  </div>
+</section>
+
+<!-- Cómo funciona -->
+<section class="l-section" id="como-funciona" data-light>
+  <div class="l-wrap">
+    <div class="l-head reveal">
+      <p class="l-kicker">Cómo funciona</p>
+      <h2>De la dirección del sitio a un plan de acción, en cinco pasos</h2>
+    </div>
+    <ol class="l-steps" data-steps>
+      <li class="reveal"><span class="l-num">1</span><h3>Ingresa el sitio</h3><p>Escribe la dirección y confirma que tienes autorización. Por defecto el análisis es pasivo: solo observa lo que el sitio ya muestra públicamente.</p></li>
+      <li class="reveal"><span class="l-num">2</span><h3>Se ejecuta el análisis</h3><p>Los módulos revisan seguridad, activos, datos personales y visibilidad, a un ritmo controlado y respetando las reglas del sitio.</p></li>
+      <li class="reveal"><span class="l-num">3</span><h3>Se clasifican los hallazgos</h3><p>Cada problema recibe una gravedad (crítica, alta, media, baja o informativa) y se agrupan los repetidos.</p></li>
+      <li class="reveal"><span class="l-num">4</span><h3>Revisas los resultados</h3><p>Puntuación, resumen, estado frente a la Ley 21.719, evidencias técnicas y evolución frente a análisis anteriores.</p></li>
+      <li class="reveal"><span class="l-num">5</span><h3>Aplicas las soluciones</h3><p>Sigue las recomendaciones, comienza por lo que más impacta y vuelve a analizar para comprobar la mejora.</p></li>
+    </ol>
+  </div>
+</section>
+
+<!-- Confianza y transparencia -->
+<section class="l-section" id="transparencia" data-light>
+  <div class="l-wrap">
+    <div class="l-head reveal">
+      <p class="l-kicker">Alcance y límites</p>
+      <h2>Lo que Sentinel hace, y lo que no</h2>
+    </div>
+    <div class="l-scope">
+      <div class="l-scope-col is-yes reveal">
+        <h3>{{ ui.icon("check") }} Qué hace</h3>
+        <ul>
+          <li>Analiza sitios web desde el exterior.</li>
+          <li>Identifica vulnerabilidades y riesgos visibles.</li>
+          <li>Evalúa señales técnicas relacionadas con la protección de datos personales.</li>
+          <li>Presenta resultados claros con recomendaciones de solución.</li>
+          <li>Compara sitios, sigue su evolución y entrega informes en PDF.</li>
+        </ul>
+      </div>
+      <div class="l-scope-col is-no reveal">
+        <h3>{{ ui.icon("close") }} Qué no hace</h3>
+        <ul>
+          <li>No garantiza que un sitio esté completamente protegido.</li>
+          <li>No reemplaza una auditoría profesional exhaustiva.</li>
+          <li>No es, por sí mismo, una certificación de seguridad.</li>
+          <li>No debe presentarse como garantía de cumplimiento normativo.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="l-scope-note reveal">{{ ui.icon("info", "icon-sm") }} Los resultados dependen del alcance de cada análisis: el modo elegido, los módulos ejecutados y lo que el sitio permite observar. Cuando algo no se pudo evaluar, Sentinel lo indica en lugar de darlo por correcto.</p>
+  </div>
+</section>
+
+<!-- Beneficios -->
+<section class="l-section l-dark" id="beneficios" data-light>
+  <div class="l-wrap l-benefits">
+    <div class="l-head reveal">
+      <p class="l-kicker">Beneficios</p>
+      <h2>Decisiones de seguridad con información clara</h2>
+      <p>Sentinel convierte datos técnicos en prioridades que un equipo puede ejecutar.</p>
+    </div>
+    <div class="l-ben-list">
+      <div class="l-ben reveal" data-spot><span class="l-ico">{{ ui.icon("book") }}</span><div><h3>Fácil de interpretar</h3><p>Explicaciones en español sencillo y un glosario para cada término técnico.</p></div></div>
+      <div class="l-ben reveal" data-spot><span class="l-ico">{{ ui.icon("grid") }}</span><div><h3>Información centralizada</h3><p>Sitios, análisis, historial e informes en un solo lugar.</p></div></div>
+      <div class="l-ben reveal" data-spot><span class="l-ico">{{ ui.icon("target") }}</span><div><h3>Riesgos identificados</h3><p>Lo más grave aparece primero, con su evidencia y su impacto.</p></div></div>
+      <div class="l-ben reveal" data-spot><span class="l-ico">{{ ui.icon("layers") }}</span><div><h3>Apoyo a las decisiones</h3><p>Compara versiones y sitios para ver qué mejoró, qué empeoró y qué sigue pendiente.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- Ecosistema IDATA -->
+<section class="l-section l-eco-sec" id="ecosistema" data-light>
+  <div class="l-wrap">
+    <div class="l-eco-head reveal">
+      <p class="l-kicker">Ecosistema IDATA</p>
+      <h2>Dos soluciones, dos frentes de la protección de datos</h2>
+      <p>Sentinel revisa la seguridad técnica de tu sitio web. iDataSeguro ayuda a tu organización a cumplir la Ley 21.719. Son productos distintos de {{ branding.company_name }} que se complementan.</p>
+    </div>
+
+    <div class="l-eco" data-eco>
+      <article class="l-eco-p l-eco-main reveal" data-spot>
+        <span class="l-eco-here">Estás aquí</span>
+        <p class="l-eco-name">IDATA <b>SENTINEL</b></p>
+        <p class="l-eco-role">Seguridad del sitio web</p>
+        <p class="l-eco-desc">Analiza tu sitio desde fuera, como lo vería un atacante, y te dice qué está expuesto, qué tan grave es y cómo corregirlo.</p>
+        <ul class="l-eco-list">
+          <li>{{ ui.icon("shield", "icon-sm") }} Diagnóstico de vulnerabilidades y riesgos</li>
+          <li>{{ ui.icon("wrench", "icon-sm") }} Recomendaciones priorizadas</li>
+          <li>{{ ui.icon("flag", "icon-sm") }} Señales técnicas de la Ley 21.719</li>
+        </ul>
+        <a href="#que-es" class="l-eco-link">Conocer Sentinel <span class="l-arrow">{{ ui.icon("arrow", "icon-sm") }}</span></a>
+      </article>
+
+      <div class="l-eco-bridge reveal" aria-hidden="true">
+        <span class="l-eco-line"></span>
+        <span class="l-eco-node">IDATA</span>
+        <span class="l-eco-line"></span>
+      </div>
+
+      <article class="l-eco-p l-eco-alt reveal" data-spot>
+        <span class="l-eco-tag">Solución complementaria</span>
+        <p class="l-eco-name">iData<b>Seguro</b></p>
+        <p class="l-eco-role">Cumplimiento de la Ley 21.719</p>
+        <p class="l-eco-desc">Plataforma para gestionar dentro de la organización las obligaciones de la ley de protección de datos personales.</p>
+        <ul class="l-eco-list">
+          <li>{{ ui.icon("book", "icon-sm") }} Registro de actividades de tratamiento (RAT)</li>
+          <li>{{ ui.icon("layers", "icon-sm") }} Solicitudes de derechos de las personas (ARCO+)</li>
+          <li>{{ ui.icon("alert", "icon-sm") }} Gestión de brechas y evaluaciones de impacto</li>
+        </ul>
+        <a href="https://idataseguro.cl/" class="l-eco-link" target="_blank" rel="noopener">Visitar iDataSeguro <span class="l-arrow">↗</span><span class="sr"> (se abre en otra pestaña)</span></a>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- Llamado a la acción / contacto -->
+<section class="l-section" id="contacto" data-light>
+  <div class="l-wrap">
+    <div class="l-cta reveal" data-spot>
+      <div>
+        <h2>¿Listo para conocer el estado de tu sitio?</h2>
+        <p>Ingresa a la plataforma para iniciar tu primer análisis. Si quieres saber más sobre Sentinel o los servicios de IDATA, visita el sitio de {{ branding.company_name }}.</p>
+      </div>
+      <div class="l-actions">
+        <a href="/ingresar" class="l-btn l-btn-light">Ingresar a la plataforma <span class="l-arrow">{{ ui.icon("arrow", "icon-sm") }}</span></a>
+        {% if registration != "cerrado" %}<a href="/registro" class="l-btn l-btn-outline">Crear una cuenta</a>{% endif %}
+        {% if branding.company_url %}<a href="{{ branding.company_url }}" class="l-btn l-btn-outline" target="_blank" rel="noopener">Contactar a {{ branding.company_name }}</a>{% endif %}
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="l-foot" data-light>
+  <div class="l-foot-glow" aria-hidden="true"></div>
+  <div class="l-wrap l-foot-grid">
+    <div class="l-foot-brand reveal">
+      {{ logo() }}
+      <p>Plataforma de diagnóstico de seguridad web y protección de datos personales: detecta vulnerabilidades, explica los riesgos y orienta su solución.</p>
+      <p class="l-foot-by">Un producto de {% if branding.company_url %}<a href="{{ branding.company_url }}" target="_blank" rel="noopener">{{ branding.company_name }}</a>{% else %}{{ branding.company_name }}{% endif %} · Consultoría TI · Chile</p>
+      <a href="/ingresar" class="l-btn l-btn-primary l-foot-cta">Ingresar a Sentinel <span class="l-arrow">{{ ui.icon("arrow", "icon-sm") }}</span></a>
+    </div>
+    <nav class="reveal" aria-labelledby="f-nav">
+      <h4 id="f-nav">Navegación</h4>
+      <ul>
+        <li><a href="#que-es">Qué es Sentinel</a></li>
+        <li><a href="#demo">Demostración</a></li>
+        <li><a href="#caracteristicas">Características</a></li>
+        <li><a href="#como-funciona">Cómo funciona</a></li>
+        <li><a href="#transparencia">Alcance y límites</a></li>
+        <li><a href="#beneficios">Beneficios</a></li>
+      </ul>
+    </nav>
+    <nav class="reveal" aria-labelledby="f-plat">
+      <h4 id="f-plat">Plataforma</h4>
+      <ul>
+        <li><a href="/ingresar">Ingresar</a></li>
+        {% if registration != "cerrado" %}<li><a href="/registro">Crear cuenta</a></li>{% endif %}
+        <li><a href="/ayuda">Centro de ayuda</a></li>
+      </ul>
+    </nav>
+    <div class="reveal">
+      <h4>Contacto</h4>
+      <ul>
+        {% if branding.company_url %}<li><a href="{{ branding.company_url }}" target="_blank" rel="noopener">{{ branding.company_url | replace("https://", "") }} <span aria-hidden="true">↗</span><span class="sr"> (se abre en otra pestaña)</span></a></li>{% endif %}
+        <li><a href="#contacto">Solicitar información</a></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="l-wrap l-units reveal">
+    <p class="l-units-title">Soluciones {{ branding.company_name }}</p>
+    <ul class="l-units-list">
+      <li><a href="#inicio" class="is-current" aria-current="page"><span><b>IDATA Sentinel</b><small>Seguridad de sitios web</small></span><span class="l-unit-arrow" aria-hidden="true">↑</span></a></li>
+      <li><a href="https://idataseguro.cl/" target="_blank" rel="noopener"><span><b>iDataSeguro</b><small>Cumplimiento de la Ley 21.719</small></span><span class="l-unit-arrow" aria-hidden="true">↗</span><span class="sr"> (se abre en otra pestaña)</span></a></li>
+    </ul>
+  </div>
+
+  <div class="l-foot-bottom">
+    <div class="l-wrap l-foot-bottom-in">
+      <p>© {{ year }} {{ branding.company_name }}. IDATA Sentinel es un producto de {{ branding.company_name }}.</p>
+      <p>Úsalo solo sobre activos propios o con autorización expresa (Ley 21.459). Los resultados no constituyen certificación ni asesoría legal.</p>
+    </div>
+  </div>
+</footer>
+<script src="/static/landing.js?v={{ asset_v }}" defer></script>
+</body>
+</html>
+{% endautoescape %}

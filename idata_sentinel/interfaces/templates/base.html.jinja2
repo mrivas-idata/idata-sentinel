@@ -22,9 +22,10 @@ var r=document.documentElement;r.setAttribute("data-theme",t);r.setAttribute("da
 <a class="skip-link" href="#contenido">Saltar al contenido</a>
 {{ ui.sprite() }}
 
-{% macro side_link(href, icon, label, current) %}
+{% macro side_link(href, icon, label, current, badge=0) %}
 <a class="side-link" href="{{ href }}" data-tip="{{ label }}" {% if current %}aria-current="page"{% endif %}>
   {{ ui.icon(icon) }}<span class="side-text">{{ label }}</span>
+  {%- if badge %}<span class="side-badge" title="{{ badge }} cuenta(s) esperando aprobación">{{ badge }}<span class="sr-only"> cuenta(s) esperando aprobación</span></span>{% endif %}
 </a>
 {% endmacro %}
 
@@ -75,8 +76,16 @@ var r=document.documentElement;r.setAttribute("data-theme",t);r.setAttribute("da
 
     <div class="sidebar-foot">
       {% if user %}
+      {% set my_credit = credit_summary(user.id) %}
+      {% if my_credit %}
+      <a class="side-credits" href="/cuenta#h-creditos" data-tip="Créditos disponibles · nivel {{ my_credit.plan }}">
+        <span class="side-credits-value">{{ "∞" if my_credit.unlimited else my_credit.balance }}</span>
+        <span class="side-text">Créditos disponibles<span class="side-credits-plan">Nivel {{ my_credit.plan }}{% if not my_credit.unlimited %} · máx. {{ my_credit.cap }}{% endif %}</span></span>
+      </a>
+      {% endif %}
       {{ side_link("/cuenta", "lock", "Mi cuenta", active == 'account') }}
-      {% if user.is_admin %}{{ side_link("/admin/usuarios", "sliders", "Cuentas de usuario", active == 'admin') }}{% endif %}
+      {% if user.is_admin %}{{ side_link("/admin/usuarios", "sliders", "Cuentas de usuario", active == 'admin', pending_accounts()) }}
+      {{ side_link("/admin/creditos", "layers", "Créditos", active == 'credits') }}{% endif %}
       <form method="post" action="/salir" class="side-logout">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button class="side-link" type="submit" data-tip="Cerrar sesión ({{ user.email }})">

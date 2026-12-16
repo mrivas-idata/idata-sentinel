@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from idata_sentinel.interfaces import insights  # noqa: E402
 from idata_sentinel.interfaces.webapp import create_app  # noqa: E402
-from tests.auth_helpers import owner_client  # noqa: E402
+from tests.auth_helpers import scan_store, owner_client  # noqa: E402
 from idata_sentinel.scoring import custom_score  # noqa: E402
 from idata_sentinel.storage.db import ScanStore  # noqa: E402
 
@@ -32,7 +32,7 @@ def F(fid, severity="high", category="HTTP Headers", status="fail", module="vuln
 
 @pytest.fixture
 def store(tmp_path) -> ScanStore:
-    return ScanStore(tmp_path / "history.db")
+    return scan_store(tmp_path / "history.db")
 
 
 @pytest.fixture

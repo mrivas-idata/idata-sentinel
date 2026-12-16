@@ -27,6 +27,7 @@ from idata_sentinel.modules.monitoring.module import MonitoringModule
 from idata_sentinel.modules.monitoring.scheduler import MonitorScheduler
 from idata_sentinel.storage.db import ScanStore
 from idata_sentinel.core.check_base import FINDING_CONTRACT_KEYS
+from tests.auth_helpers import scan_store  # noqa: E402
 
 TARGET = "https://cliente.test"
 
@@ -50,7 +51,7 @@ def _surface(*hosts: str, technologies: dict | None = None) -> dict:
 
 @pytest.fixture
 def store(tmp_path) -> ScanStore:
-    return ScanStore(tmp_path / "monitor.db")
+    return scan_store(tmp_path / "monitor.db")
 
 
 def _params(*, findings=None, artifacts=None) -> RunParams:

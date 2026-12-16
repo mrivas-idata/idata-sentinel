@@ -20,10 +20,12 @@ import os
 import re
 import secrets
 import time
+from email.message import EmailMessage
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 from urllib.parse import quote, urlparse
 
 from functools import lru_cache
@@ -33,6 +35,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.background import BackgroundTask
 
 from idata_sentinel.core.authorization import AuthorizationRequest
 from idata_sentinel.core.engine import Engine, ScanRequest
@@ -40,6 +43,7 @@ from idata_sentinel.docs import all_modules
 from idata_sentinel.modules.asset_inventory.module import AssetInventoryModule
 from idata_sentinel.modules.data_privacy.compliance import base_id
 from idata_sentinel.modules.data_privacy.module import DataPrivacyModule
+from idata_sentinel.modules.monitoring.alerts import EmailConfig, EmailNotifier
 from idata_sentinel.modules.monitoring.module import MonitoringModule
 from idata_sentinel.modules.monitoring.scheduler import MonitorScheduler
 from idata_sentinel.modules.vuln_identification.module import VulnIdentificationModule
@@ -57,7 +61,15 @@ from idata_sentinel.reporting.charts import (
 from idata_sentinel.reporting.report_builder import build_report_context
 from idata_sentinel.scoring import custom_score
 from idata_sentinel.scoring.risk_engine import SECURITY, calculate, modules_for_domain
+from idata_sentinel.core import domain_verify
+from idata_sentinel.storage.credits import FEATURES as CREDIT_FEATURES
+from idata_sentinel.storage.credits import OVERRIDE_KINDS as CREDIT_OVERRIDE_KINDS
+from idata_sentinel.storage.credits import REFILL_MODES as CREDIT_REFILL_MODES
+from idata_sentinel.storage.credits import WEEKDAYS as CREDIT_WEEKDAYS
+from idata_sentinel.storage.credits import CreditError, CreditStore
+from idata_sentinel.storage.domain_verification import DomainVerifications
 from idata_sentinel.storage.db import DEFAULT_DB_PATH, ScanRecord, ScanStore
+from idata_sentinel.storage.pg import database_url as pg_database_url
 from idata_sentinel.storage.accounts import (
     MAIN_STORE, PASSWORD_MIN, AccountError, AccountStore, User, accounts_path_for, mask_email,
     normalize_email, restrict_permissions, user_store_path,
@@ -136,6 +148,12 @@ class ScanJob:
     created_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
+    #: Créditos (fase 1: solo medición). `kind`: scan | rescan | compare | monitor.
+    kind: str = "scan"
+    quoted_cost: int = 0
+    metrics_sink: Callable[..., None] | None = field(default=None, repr=False)
+    #: Cobro de créditos: al terminar se llama con el resultado ("done" cobra; otro, devuelve).
+    settle: Callable[[str], None] | None = field(default=None, repr=False)
 
     # -- solo presentación ---------------------------------------------------
 
@@ -162,6 +180,11 @@ def _lifespan_with_scheduler(poll_seconds: float):
                 modules=monitor.modules, rate_limit=MIN_RATE_LIMIT,
                 owner_id=owner.id if owner else 0,
             )
+            try:
+                app.state.meter(job, owner.id if owner else None, kind="monitor")
+            except Exception as exc:  # noqa: BLE001 — sin saldo: esta corrida se omite
+                logger.warning("monitoreo omitido para un objetivo: %s", exc)
+                return
             app.state.jobs[job.id] = job
             await _run_job(app.state.main_store, job, authorization=None, record=True)
 
@@ -178,6 +201,17 @@ def _lifespan_with_scheduler(poll_seconds: float):
                 await task
 
     return lifespan
+
+
+#: Módulos que ejecuta un análisis web (los que tienen costo en créditos).
+SCAN_MODULES = ("vuln_identification", "asset_inventory", "data_privacy")
+
+_LEDGER_LABELS = {"grant": "Créditos adicionales", "allowance": "Mesada (fase 2)", "adjust": "Ajuste",
+                  "hold": "Reserva", "capture": "Cobro", "release": "Devolución", "renewal": "Renovación semanal",
+                  "regen": "Regeneración", "exempt": "Exenta (administración)", "migration": "Migración",
+                  "initial": "Créditos iniciales"}
+_OPERATION_LABELS = {"scan": "Análisis", "rescan": "Reanálisis", "compare": "Comparación", "monitor": "Monitoreo",
+                     "report_pdf": "Informe PDF"}
 
 
 def _resolve_modules(raw: str) -> list[str] | None:
@@ -425,9 +459,135 @@ def create_app(
     templates.env.globals["report_css"] = _report_css
 
     main_store = store or ScanStore(DEFAULT_DB_PATH)
-    restrict_permissions(main_store.path)
+    using_pg = bool(pg_database_url())
+    if using_pg:
+        # Modo PostgreSQL/Supabase: el almacén principal es el de la cuenta dueña de
+        # la base principal (la primera administradora), filtrado por su id.
+        owner_cache: dict[str, int] = {}
+
+        def _main_owner() -> int | None:
+            if "id" not in owner_cache:  # no cambia una vez creada la primera cuenta
+                owner = app.state.accounts.main_store_owner()
+                if owner is None:
+                    return None
+                owner_cache["id"] = owner.id
+            return owner_cache["id"]
+        main_store = ScanStore(main_store.path, cipher=main_store.cipher, owner=_main_owner)
+    else:
+        restrict_permissions(main_store.path)
     app.state.main_store = main_store
     app.state.accounts = accounts or AccountStore(accounts_path_for(main_store.path))
+    #: Créditos en la misma base de cuentas. Al arrancar no hay ningún trabajo en
+    #: curso, así que toda reserva abierta es de una operación interrumpida: se devuelve.
+    app.state.credits = CreditStore(app.state.accounts.path)
+    app.state.credits.release_stale()
+    app.state.domains = DomainVerifications(app.state.accounts.path)
+
+    def tier_problem(user: User, feature: str) -> str | None:
+        """Operación reservada a ciertos niveles. Solo actúa con el interruptor de
+        restricciones encendido; el rol admin siempre puede (lo decide `allowed`)."""
+        credits = app.state.credits
+        if not credits.restrictions_enforced() or credits.allowed(user.id, feature):
+            return None
+        return (f"{CREDIT_FEATURES.get(feature, feature)} está disponible en el nivel Premium. "
+                "Pide a la administración de IDATA que revise tu nivel de cuenta.")
+
+    def audit_domain_problem(user: User, target: str, allowed_domains: str) -> str | None:
+        """Auditoría autorizada: el sitio y todo el alcance declarado deben estar
+        verificados por esta misma cuenta. Se exige junto con las restricciones por nivel."""
+        if not app.state.credits.restrictions_enforced() or user.is_admin:
+            return None
+        hosts = {_host_of(target).split(":")[0]} | {
+            d.strip().lower() for d in allowed_domains.replace("\n", ",").split(",") if d.strip()}
+        missing = sorted(h for h in hosts if h and not app.state.domains.is_verified(user.id, h))
+        if missing:
+            return ("Para una auditoría autorizada debes verificar la propiedad de: " + ", ".join(missing[:5]) +
+                    ". Hazlo en «Verificar dominio» (Mi cuenta).")
+        return None
+
+    def meter(job: ScanJob, user_id: int | None, *, kind: str) -> ScanJob:
+        """Cotiza el análisis y deja que `_run_job` anote su consumo real. Con el cobro
+        encendido además RESERVA el costo (lanza CreditError si no alcanza el saldo o
+        se supera un límite); al terminar se cobra, y si falla o se interrumpe se devuelve."""
+        credits = app.state.credits
+        modules = _resolve_modules(job.modules) or list(SCAN_MODULES)
+        modules = [m for m in modules if m in SCAN_MODULES]
+        job.kind = kind
+        job.quoted_cost = credits.quote(mode=job.mode, modules=modules, rescan=kind == "rescan").total
+        if user_id is not None and credits.enforced():
+            hold = credits.reserve(user_id, job.quoted_cost, operation=kind, idem_key=f"job:{job.id}",
+                                   ref=job.target[:200])
+
+            def settle(outcome: str) -> None:
+                if outcome == "done":
+                    credits.capture(hold.id)
+                else:
+                    credits.release(hold.id, reason="el análisis no se completó")
+            job.settle = settle
+
+        def sink(**data) -> None:
+            credits.record_metric(user_id=user_id, kind=kind, mode=job.mode, modules=modules,
+                                  quoted_cost=job.quoted_cost, **data)
+        job.metrics_sink = sink
+        return job
+    app.state.meter = meter
+
+    def credit_quotes() -> dict:
+        """Costo de cada combinación del formulario de análisis (para mostrarlo antes de iniciar)."""
+        options = {"all": list(SCAN_MODULES), "vuln": ["vuln_identification"], "assets": ["asset_inventory"],
+                   "privacy": ["data_privacy"], "vuln,privacy": ["vuln_identification", "data_privacy"]}
+        q = app.state.credits.quote
+        return {"costs": {f"{mode}|{key}": q(mode=mode, modules=mods).total
+                          for mode in ("passive", "audit") for key, mods in options.items()},
+                "rescan_pct": app.state.credits.costs()["op:rescan_discount_pct"]["cost"],
+                "compare_new": q(mode="passive", modules=list(SCAN_MODULES)).total,
+                "enforced": app.state.credits.enforced()}
+    templates.env.globals["credit_quotes"] = credit_quotes
+    templates.env.globals["credit_balance"] = lambda user_id: app.state.credits.summary(user_id)["balance"]
+
+    def _safe_summary(user_id: int) -> dict | None:
+        """Resumen de créditos para mostrar; si falla, la página se muestra igual (sin datos de créditos)."""
+        try:
+            return app.state.credits.summary(user_id)
+        except Exception:  # noqa: BLE001 - un fallo de créditos no debe tumbar la navegación
+            logging.getLogger(__name__).exception("No se pudo leer el saldo de créditos")
+            return None
+    templates.env.globals["credit_summary"] = _safe_summary
+
+    def _pending_accounts() -> int:
+        try:
+            return app.state.accounts.count_pending()
+        except Exception:  # noqa: BLE001 - el contador nunca debe tumbar la página
+            logging.getLogger(__name__).exception("No se pudo contar las cuentas pendientes")
+            return 0
+    templates.env.globals["pending_accounts"] = _pending_accounts
+
+    async def notify_admins_new_account(user: User, base_url: str) -> None:
+        """Correo a la administración cuando alguien se registra. Solo si el correo
+        saliente (IDATA_SMTP_*) está configurado; un fallo nunca afecta el registro."""
+        config = EmailConfig.from_env()
+        if config is None or not config.sender:
+            return
+        recipients = await asyncio.to_thread(app.state.accounts.admin_emails)
+        if not recipients:
+            return
+        pending = user.status == "pending"
+        link = base_url.rstrip("/") + "/admin/usuarios"
+        message = EmailMessage()
+        message["Subject"] = ("IDATA Sentinel — Nueva cuenta esperando aprobación" if pending
+                              else "IDATA Sentinel — Nueva cuenta registrada")
+        message["From"] = config.sender
+        message["To"] = ", ".join(recipients)
+        message.set_content(
+            f"Se registró una cuenta nueva en IDATA Sentinel.\n\n"
+            f"Correo: {user.email}\nNombre: {user.name or '—'}\n"
+            f"Estado: {'pendiente de aprobación' if pending else 'activa'}\n\n"
+            f"Revísala en: {link}\n\n— IDATA Sentinel")
+        try:
+            await asyncio.to_thread(EmailNotifier(config=config, recipient=message["To"])._smtp_send, message)
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).warning("No se pudo enviar el aviso de cuenta nueva a la administración")
+
     #: Almacenes por cuenta ya abiertos (id de cuenta -> ScanStore).
     app.state.user_stores: dict[int, ScanStore] = {}
     #: `app.state.store` siempre es el almacén de la cuenta de la petición en curso.
@@ -479,6 +639,9 @@ def create_app(
         if user.db_file == MAIN_STORE:
             return main_store
         cached = app.state.user_stores.get(user.id)
+        if cached is None and using_pg:
+            cached = ScanStore(main_store.path, cipher=main_store.cipher, owner=user.id)
+            app.state.user_stores[user.id] = cached
         if cached is None:
             path = user_store_path(main_store.path, user.db_file)
             cached = ScanStore(path, cipher=main_store.cipher)
@@ -647,6 +810,18 @@ def create_app(
         response.delete_cookie(PRE_CSRF_COOKIE, path="/")
         return response
 
+    def render_landing(request: Request) -> Response:
+        """Página pública de presentación. No muestra datos de ninguna cuenta."""
+        return templates.TemplateResponse(request, "landing.html.jinja2", {
+            "request": request, "branding": load_branding(), "registration": app.state.registration,
+            "csp_nonce": getattr(request.state, "csp_nonce", ""), "year": time.strftime("%Y"),
+        })
+
+    @app.get("/sentinel", response_class=HTMLResponse)
+    async def landing_page(request: Request):
+        # Permite ver la presentación también con la sesión iniciada.
+        return render_landing(request)
+
     @app.get("/acceso")
     async def access_legacy():
         return RedirectResponse("/ingresar", status_code=307)
@@ -742,9 +917,11 @@ def create_app(
                 return RedirectResponse("/ingresar?aviso=registro", status_code=303)
             return again(str(exc))
         audit("registro", user_id=user.id, ip=ip, detail=status)
-        if status == "active":
-            return start_session(request, user, "/")
-        return RedirectResponse("/ingresar?aviso=registro", status_code=303)
+        # Aviso por correo a la administración, después de enviar la respuesta (no la retrasa).
+        response = start_session(request, user, "/") if status == "active" else \
+            RedirectResponse("/ingresar?aviso=registro", status_code=303)
+        response.background = BackgroundTask(notify_admins_new_account, user, str(request.base_url))
+        return response
 
     def setup_needs_key(request: Request) -> bool:
         """La clave de configuración solo se omite en una instalación local (sin
@@ -840,7 +1017,47 @@ def create_app(
         return templates.TemplateResponse(request, "account.html.jinja2", base_context(
             request, active="account", notice=notice, errors=[], password_min=PASSWORD_MIN,
             created_human=_human_date(datetime.fromtimestamp(current_user(request).created_at, timezone.utc).isoformat()),
+            **_account_credits(current_user(request)),
         ))
+
+    def _account_credits(user: User) -> dict:
+        """Sección «Créditos» de Mi cuenta: solo lectura, siempre de la cuenta de la sesión."""
+        credits = app.state.credits
+        q = credits.quote
+        price_list = [
+            ("Análisis básico (solo seguridad)", q(mode="passive", modules=["vuln_identification"]).total),
+            ("Análisis completo", q(mode="passive", modules=list(SCAN_MODULES)).total),
+            ("Auditoría autorizada completa", q(mode="audit", modules=list(SCAN_MODULES)).total),
+            ("Reanálisis completo de un sitio ya analizado",
+             q(mode="passive", modules=list(SCAN_MODULES), rescan=True).total),
+            ("Comparar: cada sitio nuevo", q(mode="passive", modules=list(SCAN_MODULES)).total),
+            ("Comparar: cada sitio ya analizado", credits.costs()["op:compare_saved_site"]["cost"]),
+            ("Informe (ver, imprimir o PDF)", credits.costs()["op:report_pdf"]["cost"]),
+        ]
+        kinds = {"scan": "Análisis", "rescan": "Reanálisis", "compare": "Comparación", "monitor": "Monitoreo"}
+        outcomes = {"done": "Completado", "error": "Falló", "cancelled": "Interrumpido"}
+        activity = [{"at_human": _human_date(datetime.fromtimestamp(m["at"], timezone.utc).isoformat()),
+                     "kind": kinds.get(m["kind"], m["kind"]),
+                     "mode": "Auditoría" if m["mode"] == "audit" else "Pasivo",
+                     "outcome": outcomes.get(m["outcome"], m["outcome"]),
+                     "cost": m["quoted_cost"] if m["outcome"] == "done" else 0}
+                    for m in credits.metrics_history(user_id=user.id)]
+        labels = dict(_LEDGER_LABELS, hold="Uso")
+        # Excepciones vigentes de la cuenta, con aviso cuando faltan 7 días o menos.
+        exceptions = [dict(o, label=(f"Permiso para {CREDIT_FEATURES.get(o['key'], o['key']).lower()}"
+                                     if o["kind"] == "feature" else CREDIT_OVERRIDE_KINDS.get(o["kind"], o["kind"])),
+                           expires_human=(_human_date(datetime.fromtimestamp(o["expires_at"], timezone.utc).isoformat())
+                                          if o["expires_at"] else "Sin vencimiento"))
+                      for o in credits.overrides(user.id) if o["active"]]
+        features = [{"label": label, "allowed": credits.allowed(user.id, code)} for code, label in CREDIT_FEATURES.items()]
+        return {"credit": credits.summary(user.id), "credit_enforced": credits.enforced(),
+                "credit_restrictions": credits.restrictions_enforced(),
+                "credit_prices": price_list, "credit_activity": activity, "credit_features": features,
+                "credit_exceptions": exceptions,
+                "credit_moves": [dict(r, kind_label=labels.get(r["kind"], r["kind"]),
+                                      at_human=_human_date(datetime.fromtimestamp(r["at"], timezone.utc).isoformat()))
+                                 for r in credits.history(user_id=user.id, limit=40)
+                                 if r["kind"] not in ("capture", "exempt", "migration")][:20]}
 
     @app.post("/cuenta/clave")
     async def account_password(request: Request, _: None = Depends(require_auth), csrf_token: str = Form(""),
@@ -853,6 +1070,7 @@ def create_app(
             return templates.TemplateResponse(request, "account.html.jinja2", base_context(
                 request, active="account", notice=None, errors=[message], password_min=PASSWORD_MIN,
                 created_human=_human_date(datetime.fromtimestamp(user.created_at, timezone.utc).isoformat()),
+                **_account_credits(user),
             ), status_code=code)
 
         if app.state.accounts.count_attempts("clave-usuario", str(user.id), 900) >= 10:
@@ -874,6 +1092,7 @@ def create_app(
     def _admin_page(request: Request, *, notice=None, reset_link: str = "", status_code: int = 200):
         users = app.state.accounts.list_users()
         rows = [{"id": u.id, "email": u.email, "name": u.name, "role": u.role, "status": u.status,
+                 "credit": _safe_summary(u.id),
                  "is_self": u.id == current_user(request).id, "owns_main": u.db_file == MAIN_STORE,
                  "created_human": _human_date(datetime.fromtimestamp(u.created_at, timezone.utc).isoformat()),
                  "last_login_human": (_human_date(datetime.fromtimestamp(u.last_login_at, timezone.utc).isoformat())
@@ -889,8 +1108,47 @@ def create_app(
                   "error-seguridad": ("critical", "No se pudo completar la acción",
                                       "La verificación de seguridad del formulario falló. Recarga la página."),
                   "propia": ("warn", "No se aplicó el cambio",
-                             "No puedes desactivar tu propia cuenta de administración.")}.get(aviso)
+                             "No puedes desactivar tu propia cuenta de administración."),
+                  "rol": ("good", "Rol actualizado",
+                          "La cuenta debe volver a ingresar. Su nivel de créditos se ajustó al nuevo rol."),
+                  "rol-propio": ("warn", "No se aplicó el cambio",
+                                 "No puedes quitarte a ti misma el rol de administración."),
+                  "ultimo-admin": ("warn", "No se aplicó el cambio",
+                                   "Debe quedar al menos una cuenta de administración activa.")}.get(aviso)
         return _admin_page(request, notice=notice)
+
+    @app.post("/admin/usuarios/{user_id}/rol")
+    async def admin_set_role(request: Request, user_id: int, _: None = Depends(require_admin),
+                             csrf_token: str = Form(""), rol: str = Form("")):
+        """Rol (permisos) y nivel de créditos van separados, pero el nivel Administrador
+        solo corresponde al rol administrador: al cambiar el rol se ajusta el nivel."""
+        if not csrf_ok(request, csrf_token):
+            return RedirectResponse("/admin/usuarios?aviso=error-seguridad", status_code=303)
+        accounts = app.state.accounts
+        target = accounts.get_user(user_id)
+        if target is None or rol not in ("user", "admin"):
+            raise HTTPException(status_code=404, detail="Cuenta no encontrada")
+        me = current_user(request)
+        if target.role == rol:
+            return RedirectResponse("/admin/usuarios?aviso=actualizado", status_code=303)
+        if target.id == me.id:
+            return RedirectResponse("/admin/usuarios?aviso=rol-propio", status_code=303)
+        if rol == "user" and target.is_admin and target.is_active and accounts.count_admins() <= 1:
+            return RedirectResponse("/admin/usuarios?aviso=ultimo-admin", status_code=303)
+        credits = app.state.credits
+        accounts.set_role(target.id, rol)
+        plan_id = credits.role_plans().get(rol)
+        try:
+            if plan_id is not None:
+                credits.set_user_plan(target.id, plan_id, actor_id=me.id,
+                                      reason=f"Cambio de rol a {'administración' if rol == 'admin' else 'usuario'}")
+        except CreditError:
+            accounts.set_role(target.id, target.role)  # sin nivel coherente no se cambia el rol
+            logging.getLogger(__name__).exception("No se pudo ajustar el nivel al cambiar el rol")
+            return RedirectResponse("/admin/usuarios?aviso=error-seguridad", status_code=303)
+        audit("cuenta_rol_cambiado", user_id=me.id, ip=client_ip(request),
+              detail=f"cuenta {target.id}: {target.role} -> {rol}")
+        return RedirectResponse("/admin/usuarios?aviso=rol", status_code=303)
 
     @app.post("/admin/usuarios/{user_id}/estado")
     async def admin_set_status(request: Request, user_id: int, _: None = Depends(require_admin),
@@ -923,11 +1181,313 @@ def create_app(
         return _admin_page(request, reset_link=link, notice=("good", "Enlace de restablecimiento creado",
                            f"Entrégalo por un canal seguro a {target.email}. Vence en 1 hora y sirve una sola vez."))
 
+    # -- créditos y niveles (administración) --------------------------------
+    # Solo administración (rol admin), con CSRF y registro en la auditoría. Los
+    # niveles de cuenta nunca dan acceso a estas rutas: lo decide `require_admin`.
+
+    _CREDIT_NOTICES = {
+        "otorgado": ("good", "Movimiento registrado", "El saldo ya está actualizado."),
+        "nivel-usuario": ("good", "Nivel de cuenta cambiado",
+                          "El saldo se conservó y el cambio quedó en el historial de niveles."),
+        "costos": ("good", "Costos actualizados", "Los nuevos costos se aplican a las próximas operaciones."),
+        "nivel": ("good", "Nivel guardado", "Los nuevos parámetros ya están vigentes."),
+        "roles": ("good", "Niveles por rol actualizados", "Se aplican a las cuentas nuevas."),
+        "interruptores": ("good", "Interruptores guardados", "El cambio ya rige para todas las cuentas."),
+        "excepcion": ("good", "Excepción creada", "Quedó registrada con su motivo y vencimiento."),
+        "revocada": ("good", "Excepción revocada", "La cuenta vuelve a sus condiciones normales."),
+        "error-seguridad": ("critical", "No se pudo completar la acción",
+                            "La verificación de seguridad del formulario falló. Recarga la página."),
+    }
+
+    def _int_field(raw, *, optional: bool = False) -> int | None:
+        raw = str(raw or "").strip()
+        if not raw and optional:
+            return None
+        if not re.fullmatch(r"-?[0-9]{1,9}", raw):
+            raise CreditError("Ingresa un número entero válido.")
+        return int(raw)
+
+    def _when(ts) -> str:
+        return _human_date(datetime.fromtimestamp(ts, timezone.utc).isoformat()) if ts else "—"
+
+    def _credits_page(request: Request, *, notice=None, status_code: int = 200,
+                      usuario: int | None = None, tipo: str = ""):
+        credits = app.state.credits
+        users = app.state.accounts.list_users()
+        overview = credits.overview([u.id for u in users])
+        names = {u.id: u.email for u in users}
+        by_id = {u.id: u for u in users}
+        history = [dict(r, who=names.get(r["user_id"], f"cuenta {r['user_id']}"),
+                        by=names.get(r["actor_id"], "Sistema") if r["actor_id"] else "Sistema",
+                        kind_label=_LEDGER_LABELS.get(r["kind"], r["kind"]), at_human=_when(r["at"]))
+                   for r in credits.history(user_id=usuario, kind=tipo if tipo in _LEDGER_LABELS else "", limit=100)]
+        tier_changes = [dict(r, who=names.get(r["user_id"], f"cuenta {r['user_id']}"),
+                             by=names.get(r["actor_id"], "Sistema") if r["actor_id"] else "Sistema",
+                             at_human=_when(r["at"])) for r in credits.tier_changes(usuario, limit=50)]
+        overrides = [dict(o, who=names.get(o["user_id"], f"cuenta {o['user_id']}"),
+                          by=names.get(o["actor_id"], "Sistema") if o["actor_id"] else "Sistema",
+                          created_human=_when(o["created_at"]),
+                          expires_human=_when(o["expires_at"]) if o["expires_at"] else "Sin vencimiento",
+                          label=(f"Permitir {CREDIT_FEATURES.get(o['key'], o['key']).lower()}" if o["kind"] == "feature"
+                                 else f"{CREDIT_OVERRIDE_KINDS.get(o['kind'], o['kind'])}: {o['value']}"))
+                     for o in credits.overrides()]
+        stats = credits.stats()
+        # Impacto de la restricción por nivel: quién perdería «Comparar» si se activa hoy.
+        impact = []
+        for c in credits.compare_users():
+            u = by_id.get(c["user_id"])
+            if u is not None and not credits.allowed(u.id, "compare"):
+                impact.append({"email": u.email, "n": c["n"], "last": _when(c["last"])})
+        for op in stats["by_op"]:
+            op["label"] = _OPERATION_LABELS.get(op["operation"], op["operation"])
+        stats["top"] = [dict(t, who=names.get(t["user_id"], f"cuenta {t['user_id']}")) for t in stats["top"]]
+        return templates.TemplateResponse(request, "admin_credits.html.jinja2", base_context(
+            request, active="credits", notice=notice, enforced=credits.enforced(),
+            restrictions=credits.restrictions_enforced(),
+            rows=[{"user": u, **overview["users"][u.id]} for u in users], overview=overview, stats=stats,
+            plans=credits.plans(), role_plans=credits.role_plans(), costs=credits.costs(), history=history,
+            tier_changes=tier_changes, overrides=overrides, impact=impact,
+            filter_user=usuario, filter_kind=tipo, kind_labels=_LEDGER_LABELS,
+            features=CREDIT_FEATURES, override_kinds=CREDIT_OVERRIDE_KINDS, refill_modes=CREDIT_REFILL_MODES,
+            weekdays=CREDIT_WEEKDAYS, module_stats=credits.metrics_summary(),
+        ), status_code=status_code)
+
+    def _credits_error(request: Request, message: str):
+        return _credits_page(request, notice=("critical", "No se aplicó el cambio", message), status_code=400)
+
+    def _credit_target(user_id: int) -> User:
+        target = app.state.accounts.get_user(user_id)
+        if target is None:
+            raise HTTPException(status_code=404, detail="Cuenta no encontrada")
+        return target
+
+    @app.get("/admin/creditos", response_class=HTMLResponse)
+    async def admin_credits(request: Request, aviso: str = "", usuario: int | None = Query(None, ge=1),
+                            tipo: str = Query("", max_length=20), _: None = Depends(require_admin)):
+        return _credits_page(request, notice=_CREDIT_NOTICES.get(aviso), usuario=usuario, tipo=tipo)
+
+    @app.post("/admin/creditos/usuario/{user_id}/otorgar")
+    async def admin_credits_grant(request: Request, user_id: int, _: None = Depends(require_admin),
+                                  csrf_token: str = Form(""), cantidad: str = Form(""),
+                                  tipo: str = Form("grant"), motivo: str = Form("")):
+        if not csrf_ok(request, csrf_token):
+            return RedirectResponse("/admin/creditos?aviso=error-seguridad", status_code=303)
+        target = _credit_target(user_id)
+        admin = current_user(request)
+        try:
+            amount = _int_field(cantidad)
+            if tipo == "remove":
+                amount, kind = -abs(amount), "adjust"
+            else:
+                kind = "grant"
+            app.state.credits.grant(target.id, amount, actor_id=admin.id, reason=motivo[:300], kind=kind)
+        except CreditError as exc:
+            return _credits_error(request, str(exc))
+        audit("creditos_movimiento", user_id=admin.id, ip=client_ip(request),
+              detail=f"cuenta {target.id}: {amount:+d}")
+        return RedirectResponse("/admin/creditos?aviso=otorgado", status_code=303)
+
+    @app.post("/admin/creditos/usuario/{user_id}/nivel")
+    async def admin_credits_user_plan(request: Request, user_id: int, _: None = Depends(require_admin),
+                                      csrf_token: str = Form(""), nivel: str = Form(""), motivo: str = Form("")):
+        if not csrf_ok(request, csrf_token):
+            return RedirectResponse("/admin/creditos?aviso=error-seguridad", status_code=303)
+        target = _credit_target(user_id)
+        admin = current_user(request)
+        try:
+            app.state.credits.set_user_plan(target.id, _int_field(nivel), actor_id=admin.id, reason=motivo[:300])
+        except CreditError as exc:
+            return _credits_error(request, str(exc))
+        audit("creditos_nivel_usuario", user_id=admin.id, ip=client_ip(request),
+              detail=f"cuenta {target.id}: nivel {nivel}")
+        return RedirectResponse("/admin/creditos?aviso=nivel-usuario", status_code=303)
+
+    @app.post("/admin/creditos/usuario/{user_id}/excepcion")
+    async def admin_credits_override(request: Request, user_id: int, _: None = Depends(require_admin),
+                                     csrf_token: str = Form(""), tipo: str = Form(""), operacion: str = Form(""),
+                                     valor: str = Form("1"), dias: str = Form(""), motivo: str = Form("")):
+        if not csrf_ok(request, csrf_token):
+            return RedirectResponse("/admin/creditos?aviso=error-seguridad", status_code=303)
+        target = _credit_target(user_id)
+        admin = current_user(request)
+        try:
+            value = 1 if tipo == "feature" else _int_field(valor)
+            oid = app.state.credits.add_override(target.id, kind=tipo, key=operacion, value=value, reason=motivo,
+                                                 actor_id=admin.id, days=_int_field(dias, optional=True))
+        except CreditError as exc:
+            return _credits_error(request, str(exc))
+        audit("creditos_excepcion", user_id=admin.id, ip=client_ip(request),
+              detail=f"cuenta {target.id}: excepción {oid} ({tipo} {operacion})".strip())
+        return RedirectResponse("/admin/creditos?aviso=excepcion", status_code=303)
+
+    @app.post("/admin/creditos/excepcion/{override_id}/revocar")
+    async def admin_credits_override_revoke(request: Request, override_id: int, _: None = Depends(require_admin),
+                                            csrf_token: str = Form("")):
+        if not csrf_ok(request, csrf_token):
+            return RedirectResponse("/admin/creditos?aviso=error-seguridad", status_code=303)
+        admin = current_user(request)
+        if not app.state.credits.revoke_override(override_id, actor_id=admin.id):
+            raise HTTPException(status_code=404, detail="Excepción no encontrada")
+        audit("creditos_excepcion_revocada", user_id=admin.id, ip=client_ip(request), detail=f"excepción {override_id}")
+        return RedirectResponse("/admin/creditos?aviso=revocada", status_code=303)
+
+    @app.post("/admin/creditos/costos")
+    async def admin_credits_costs(request: Request, _: None = Depends(require_admin)):
+        form = await request.form()
+        if not csrf_ok(request, str(form.get("csrf_token", ""))):
+            return RedirectResponse("/admin/creditos?aviso=error-seguridad", status_code=303)
+        admin = current_user(request)
+        changed = []
+        try:
+            for code, row in app.state.credits.costs().items():
+                raw = form.get(f"costo:{code}")
+                if raw is None:
+                    continue
+                value = _int_field(raw)
+                if value != row["cost"]:
+                    app.state.credits.set_cost(code, value, actor_id=admin.id)
+                    changed.append(f"{code}={value}")
+        except CreditError as exc:
+            return _credits_error(request, str(exc))
+        if changed:
+            audit("creditos_costos", user_id=admin.id, ip=client_ip(request), detail=", ".join(changed)[:500])
+        return RedirectResponse("/admin/creditos?aviso=costos#costos", status_code=303)
+
+    @app.post("/admin/creditos/niveles")
+    async def admin_credits_plan(request: Request, _: None = Depends(require_admin)):
+        form = await request.form()
+        if not csrf_ok(request, str(form.get("csrf_token", ""))):
+            return RedirectResponse("/admin/creditos?aviso=error-seguridad", status_code=303)
+        g = lambda k, d="": str(form.get(k, d))  # noqa: E731
+        try:
+            plan_id = _int_field(g("nivel_id"), optional=True)
+            current = next((p for p in app.state.credits.plans() if p["id"] == plan_id), None) if plan_id else None
+            mode = current["refill_mode"] if current and current["code"] else g("recarga", "weekly_reset")
+            hours = _int_field(g("intervalo_min", "60"))
+            plan_id = app.state.credits.save_plan(
+                plan_id=plan_id, name=g("nombre"), cap=_int_field(g("tope", "0")), refill_mode=mode,
+                refill_amount=_int_field(g("cantidad", "0")),
+                refill_interval_s=(hours or 0) * 60 if mode == "hourly_regen" else 7 * 86400,
+                renewal_weekday=_int_field(g("dia", "0")), renewal_time=g("hora", "00:00"),
+                daily_limit=_int_field(g("diario"), optional=True), weekly_limit=_int_field(g("semanal"), optional=True),
+                monthly_limit=_int_field(g("mensual"), optional=True),
+                max_concurrent=_int_field(g("simultaneas"), optional=True),
+                features=tuple(f for f in form.getlist("operaciones") if f in CREDIT_FEATURES),
+            )
+        except CreditError as exc:
+            return _credits_error(request, str(exc))
+        audit("creditos_nivel", user_id=current_user(request).id, ip=client_ip(request), detail=f"nivel {plan_id}")
+        return RedirectResponse("/admin/creditos?aviso=nivel#niveles", status_code=303)
+
+    @app.post("/admin/creditos/roles")
+    async def admin_credits_roles(request: Request, _: None = Depends(require_admin), csrf_token: str = Form(""),
+                                  user: str = Form("")):
+        if not csrf_ok(request, csrf_token):
+            return RedirectResponse("/admin/creditos?aviso=error-seguridad", status_code=303)
+        try:
+            app.state.credits.set_role_plan("user", _int_field(user))
+        except CreditError as exc:
+            return _credits_error(request, str(exc))
+        audit("creditos_roles", user_id=current_user(request).id, ip=client_ip(request), detail=f"user={user}")
+        return RedirectResponse("/admin/creditos?aviso=roles#niveles", status_code=303)
+
+    @app.post("/admin/creditos/interruptores")
+    async def admin_credits_switches(request: Request, _: None = Depends(require_admin), csrf_token: str = Form(""),
+                                     cobro: str = Form(""), restricciones: str = Form("")):
+        """Casillas marcadas = encendido. Lo decide solo la administración y queda auditado."""
+        if not csrf_ok(request, csrf_token):
+            return RedirectResponse("/admin/creditos?aviso=error-seguridad", status_code=303)
+        credits = app.state.credits
+        credits.set_switch("credits_enforced", cobro == "1")
+        credits.set_switch("tier_restrictions_enforced", restricciones == "1")
+        audit("creditos_interruptores", user_id=current_user(request).id, ip=client_ip(request),
+              detail=f"cobro={'si' if cobro == '1' else 'no'} restricciones={'si' if restricciones == '1' else 'no'}")
+        return RedirectResponse("/admin/creditos?aviso=interruptores", status_code=303)
+
+    # -- verificación de dominios (auditoría autorizada) ---------------------
+
+    _DOMAIN_NOTICES = {
+        "solicitado": ("good", "Código generado", "Publícalo con uno de los dos métodos y luego pulsa «Comprobar»."),
+        "verificado": ("good", "Dominio verificado", "La verificación vale 90 días."),
+        "revocado": ("good", "Verificación revocada", "El dominio ya no cuenta como verificado."),
+        "error-seguridad": ("critical", "No se pudo completar la acción",
+                            "La verificación de seguridad del formulario falló. Recarga la página."),
+    }
+
+    def _domains_page(request: Request, *, notice=None, status_code: int = 200):
+        user = current_user(request)
+        rows = [dict(v, verified_human=_when(v["verified_at"]), expires_human=_when(v["expires_at"]))
+                for v in app.state.domains.list(user.id)]
+        return templates.TemplateResponse(request, "domain_verify.html.jinja2", base_context(
+            request, active="account", notice=notice, domains=rows, txt_prefix=domain_verify.TXT_PREFIX,
+            well_known=domain_verify.WELL_KNOWN_PATH, valid_days=domain_verify.VALID_DAYS,
+        ), status_code=status_code)
+
+    @app.get("/verificar-dominio", response_class=HTMLResponse)
+    async def domains_view(request: Request, aviso: str = "", _: None = Depends(require_auth)):
+        return _domains_page(request, notice=_DOMAIN_NOTICES.get(aviso))
+
+    @app.post("/verificar-dominio")
+    async def domains_request(request: Request, _: None = Depends(require_auth), csrf_token: str = Form(""),
+                              dominio: str = Form("")):
+        if not csrf_ok(request, csrf_token):
+            return RedirectResponse("/verificar-dominio?aviso=error-seguridad", status_code=303)
+        user = current_user(request)
+        if len(app.state.domains.list(user.id)) >= 50:
+            return _domains_page(request, notice=("critical", "No se agregó", "Alcanzaste el máximo de 50 dominios."),
+                                 status_code=400)
+        try:
+            app.state.domains.request(user.id, dominio[:300])
+        except ValueError as exc:
+            return _domains_page(request, notice=("critical", "No se agregó el dominio", str(exc)), status_code=400)
+        return RedirectResponse("/verificar-dominio?aviso=solicitado", status_code=303)
+
+    @app.post("/verificar-dominio/{vid}/comprobar")
+    async def domains_check(request: Request, vid: int, _: None = Depends(require_auth), csrf_token: str = Form(""),
+                            metodo: str = Form("dns")):
+        if not csrf_ok(request, csrf_token):
+            return RedirectResponse("/verificar-dominio?aviso=error-seguridad", status_code=303)
+        user = current_user(request)
+        v = app.state.domains.get(user.id, vid)  # solo los de esta cuenta
+        if v is None or metodo not in ("dns", "file"):
+            raise HTTPException(status_code=404, detail="Verificación no encontrada")
+        if app.state.accounts.count_attempts("verificacion-dominio", str(user.id), 3600) >= 20:
+            return _domains_page(request, notice=("critical", "Demasiados intentos",
+                                                  "Espera una hora antes de volver a comprobar."), status_code=429)
+        app.state.accounts.record_attempt("verificacion-dominio", str(user.id))
+        try:
+            ok, message = await (domain_verify.check_dns(v["domain"], v["token"]) if metodo == "dns"
+                                 else domain_verify.check_file(v["domain"], v["token"]))
+        except Exception:  # noqa: BLE001 — el detalle queda en el registro, no en pantalla
+            logger.exception("verificación de dominio %s falló", vid)
+            ok, message = False, "No se pudo completar la comprobación. Inténtalo más tarde."
+        app.state.domains.record_check(user.id, vid, ok=ok, method=metodo, message=message)
+        audit("dominio_verificado" if ok else "dominio_verificacion_fallida", user_id=user.id, ip=client_ip(request),
+              detail=f"verificación {vid} ({metodo})")
+        if ok:
+            return RedirectResponse("/verificar-dominio?aviso=verificado", status_code=303)
+        return _domains_page(request, notice=("warn", "Aún no se pudo verificar", message), status_code=400)
+
+    @app.post("/verificar-dominio/{vid}/revocar")
+    async def domains_revoke(request: Request, vid: int, _: None = Depends(require_auth), csrf_token: str = Form("")):
+        if not csrf_ok(request, csrf_token):
+            return RedirectResponse("/verificar-dominio?aviso=error-seguridad", status_code=303)
+        user = current_user(request)
+        if not app.state.domains.revoke(user.id, vid):
+            raise HTTPException(status_code=404, detail="Verificación no encontrada")
+        audit("dominio_revocado", user_id=user.id, ip=client_ip(request), detail=f"verificación {vid}")
+        return RedirectResponse("/verificar-dominio?aviso=revocado", status_code=303)
+
     # -- panel -------------------------------------------------------------
 
     @app.get("/", response_class=HTMLResponse)
-    async def dashboard(request: Request, aviso: str = "", objetivo: str = "",
-                        _: None = Depends(require_auth)):
+    async def dashboard(request: Request, aviso: str = "", objetivo: str = ""):
+        # Portada: sin sesión válida se muestra la página de presentación (pública,
+        # sin datos de cuentas); con sesión, el panel de esa cuenta.
+        try:
+            await require_auth(request)
+        except HTTPException:
+            return render_landing(request)
         store_ = app.state.store
         overview, kpis = _build_overview(store_)
         me = current_user(request).id
@@ -984,12 +1544,15 @@ def create_app(
         if not csrf_ok(request, csrf_token):
             return RedirectResponse("/?aviso=error-seguridad", status_code=303)
         error = (_validate_scan_form(target, mode, i_have_authorization, authorized_by, contract)
+                 or (tier_problem(current_user(request), "audit") if mode == "audit" else None)
+                 or (audit_domain_problem(current_user(request), target, allowed_domains) if mode == "audit" else None)
                  or scan_quota_problem(current_user(request)))
-        if error:
+
+        def form_error(message: str):
             return templates.TemplateResponse(
                 request, "new_scan.html.jinja2",
                 base_context(
-                    request, active="new", error=error,
+                    request, active="new", error=message,
                     form={"target": target, "mode": mode},
                     modules_help=[
                         {"label": m.label, "tagline": m.tagline, "color": color}
@@ -998,6 +1561,8 @@ def create_app(
                 ),
                 status_code=400,
             )
+        if error:
+            return form_error(error)
 
         try:
             rate = max(0.0, float(rate_limit))
@@ -1011,6 +1576,10 @@ def create_app(
             id=secrets.token_urlsafe(16), target=target.strip(), mode=mode,
             modules=modules[:200], rate_limit=rate, owner_id=user.id,
         )
+        try:
+            meter(job, user.id, kind="rescan" if store_for(user).has_scans(job.target) else "scan")
+        except CreditError as exc:  # sin saldo o límite del nivel: el análisis no se inicia
+            return form_error(str(exc))
         app.state.jobs[job.id] = job
         app.state.accounts.record_attempt("scan", str(user.id))
         audit("analisis_iniciado", user_id=user.id, ip=client_ip(request), detail=f"modo {mode}")
@@ -1331,7 +1900,8 @@ def create_app(
         return templates.TemplateResponse(
             request, "compare_setup.html.jinja2",
             base_context(request, active="compare", saved_targets=rows, preselected=set(objetivo),
-                         max_sites=insights.MAX_COMPARE, error=None, new_urls=[]),
+                         max_sites=insights.MAX_COMPARE, error=tier_problem(current_user(request), "compare"),
+                         new_urls=[]),
         )
 
     @app.post("/comparar")
@@ -1345,8 +1915,8 @@ def create_app(
         new_urls = _compare_targets([str(v) for v in form.getlist("nueva_url")])
         new_urls = [u for u in new_urls if u not in chosen]
 
-        error = None
-        for url in new_urls:
+        error = tier_problem(current_user(request), "compare")
+        for url in ([] if error else new_urls):
             problem = ("La dirección es demasiado larga (máximo 2048 caracteres)." if len(url) > 2048
                        else _validate_scan_form(url, "passive", "", "", ""))
             if problem:
@@ -1361,6 +1931,21 @@ def create_app(
             error = "Confirma que los sitios nuevos son propios o que cuentas con autorización para analizarlos."
         if not error and new_urls:
             error = scan_quota_problem(current_user(request), len(new_urls))
+        # Créditos: se reservan TODOS los análisis nuevos antes de iniciar ninguno; si
+        # alguno no alcanza, se devuelven los ya reservados y no se inicia nada.
+        metered: list[ScanJob] = []
+        if not error and new_urls:
+            user = current_user(request)
+            try:
+                for url in new_urls:
+                    job = ScanJob(id=secrets.token_urlsafe(16), target=url.strip(), mode="passive",
+                                  modules="all", rate_limit=MIN_RATE_LIMIT, owner_id=user.id)
+                    metered.append(meter(job, user.id, kind="compare"))
+            except CreditError as exc:
+                for job in metered:
+                    if job.settle is not None:
+                        job.settle("cancelled")
+                metered, error = [], str(exc)
         if error:
             rows = [{"target": t, "host": _host_of(t), "grade": store_.latest_scan(t).grade,
                      "score": store_.latest_scan(t).score,
@@ -1380,9 +1965,7 @@ def create_app(
         # Sitios nuevos: análisis pasivo, guardado, con la misma cola que un análisis manual.
         job_ids = []
         user = current_user(request)
-        for url in new_urls:
-            job = ScanJob(id=secrets.token_urlsafe(16), target=url.strip(), mode="passive",
-                          modules="all", rate_limit=MIN_RATE_LIMIT, owner_id=user.id)
+        for job in metered:
             app.state.jobs[job.id] = job
             app.state.accounts.record_attempt("scan", str(user.id))
             _spawn(_run_job(store_for(user), job, authorization=None, record=True))
@@ -1417,6 +2000,8 @@ def create_app(
     async def compare_result(request: Request, objetivo: list[str] = Query(default=[]),
                              _: None = Depends(require_auth)):
         store_ = app.state.store
+        if tier_problem(current_user(request), "compare"):
+            return RedirectResponse("/comparar", status_code=303)
         targets = _compare_targets(objetivo)[: insights.MAX_COMPARE]
         records = [r for r in (store_.latest_scan(t) for t in targets) if r is not None]
         missing = [t for t in targets if not store_.has_scans(t)]
@@ -1775,6 +2360,7 @@ async def _run_job(
 ) -> None:
     """Ejecuta un análisis y lo guarda en el almacén de **la cuenta dueña**
     (recibido explícitamente: no depende de la petición que lo inició)."""
+    started, engine = time.monotonic(), None
     try:
         job.stage = "Ejecutando los módulos de diagnóstico…"
         engine = Engine(rate_limit_seconds=job.rate_limit)
@@ -1813,6 +2399,27 @@ async def _run_job(
         logger.exception("el escaneo %s falló", job.id)
         job.status = "error"
         job.error = _public_job_error(e)
+    finally:
+        _record_job_metrics(job, engine, time.monotonic() - started)
+
+
+def _record_job_metrics(job: ScanJob, engine: Engine | None, seconds: float) -> None:
+    """Cobra o devuelve la reserva y anota el consumo real. Nunca hace fallar el análisis."""
+    # Si sigue "running" aquí, el análisis se interrumpió (cancelado o servidor detenido).
+    outcome = {"done": "done", "error": "error"}.get(job.status, "cancelled")
+    if job.settle is not None:
+        try:
+            job.settle(outcome)
+        except Exception:  # noqa: BLE001 — una reserva abierta se devuelve al reiniciar
+            logger.exception("no se pudo cerrar la reserva de créditos del análisis %s", job.id)
+    if job.metrics_sink is None:
+        return
+    metrics = engine.last_metrics if engine is not None else {"modules": {}, "requests": 0}
+    try:
+        job.metrics_sink(outcome=outcome, seconds=seconds, requests=metrics.get("requests", 0),
+                         module_stats=metrics.get("modules", {}))
+    except Exception:  # noqa: BLE001 — medir nunca debe romper un análisis
+        logger.exception("no se pudo registrar el consumo del análisis %s", job.id)
 
 
 def _public_job_error(exc: Exception) -> str:
@@ -1974,7 +2581,7 @@ def _target_problem(target: str) -> str | None:
 def _asset_version() -> str:
     """Huella corta de los archivos estáticos (fecha de modificación), para el ?v= de los enlaces."""
     try:
-        stamps = [int((_BASE_DIR / "static" / name).stat().st_mtime) for name in ("app.css", "app.js")]
+        stamps = [int((_BASE_DIR / "static" / name).stat().st_mtime) for name in ("app.css", "app.js", "landing.css", "landing.js")]
     except OSError:
         return "0"
     return format(max(stamps), "x")

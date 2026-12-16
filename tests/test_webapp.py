@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import warnings
 
 import pytest
@@ -34,7 +35,17 @@ def _finding(fid, *, severity="high", status="fail", module="vuln_identification
 
 @pytest.fixture
 def store(tmp_path) -> ScanStore:
-    return ScanStore(tmp_path / "web.db")
+    path = tmp_path / "web.db"
+    if os.environ.get("IDATA_SENTINEL_TEST_PG") == "1":
+        # Mismo almacén que usa la app en PostgreSQL: el de la cuenta dueña de la base principal.
+        from idata_sentinel.storage.accounts import AccountStore, accounts_path_for
+        from tests.auth_helpers import TEST_PASSWORD
+        accounts = AccountStore(accounts_path_for(path))
+        # En PostgreSQL todo análisis pertenece a una cuenta: se crea la dueña de antemano.
+        owner = accounts.create_user(email="admin@prueba.test", password=TEST_PASSWORD, role="admin",
+                                     status="active", main_store=True)
+        return ScanStore(path, owner=owner.id)
+    return ScanStore(path)
 
 
 @pytest.fixture
@@ -272,8 +283,9 @@ def test_target_api_404_for_unknown_target(client):
 def test_there_is_no_open_mode_even_with_an_empty_token(store):
     """El antiguo modo "sin token = app abierta" ya no existe."""
     anonymous = TestClient(create_app(store=store, token=""), follow_redirects=False)
-    assert anonymous.get("/").status_code == 307
-    assert anonymous.get("/").headers["location"] == "/ingresar"
+    assert anonymous.get("/nuevo").status_code == 307
+    assert anonymous.get("/nuevo").headers["location"].startswith("/ingresar")
+    assert 'id="como-funciona"' in anonymous.get("/").text     # la portada es pública y sin datos
     assert anonymous.get("/api/objetivo", params={"target": TARGET}).status_code == 401
 
 
@@ -299,9 +311,9 @@ def _csrf(client) -> str:
 
 
 def _scan_rows(store) -> list[tuple]:
-    import sqlite3
-    with sqlite3.connect(store.path) as conn:
-        return conn.execute("SELECT id, target, score, is_baseline, findings, artifacts FROM scans ORDER BY id").fetchall()
+    with store._connect() as conn:  # SQLite o PostgreSQL (filtrado por la cuenta dueña)
+        return [tuple(r) for r in store._q(
+            conn, "SELECT id, target, score, is_baseline, findings, artifacts FROM scans{WU} ORDER BY id")]
 
 
 def _seed_two(store):

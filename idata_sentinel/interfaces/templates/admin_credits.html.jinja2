@@ -1,0 +1,304 @@
+{% extends "base.html.jinja2" %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}Créditos — IDATA Sentinel{% endblock %}
+{% block crumbs %}<li><a href="/">Panel principal</a></li><li aria-current="page">Créditos</li>{% endblock %}
+
+{% block content %}{% autoescape true %}
+<div class="page-head"><div class="page-head-main">
+  <h1 class="page-title">Créditos</h1>
+  <p class="page-sub">Cada análisis gasta créditos. Aquí ves cuántos tiene cada cuenta, puedes darles más,
+    cambiar su nivel y ajustar cuánto cuesta cada operación. Los niveles <strong>no dan permisos de administración</strong>.</p>
+</div></div>
+
+{% if notice %}
+  <div class="alert" data-tone="{{ notice[0] }}" role="{{ 'alert' if notice[0] == 'critical' else 'status' }}">{{ ui.icon("check" if notice[0] == "good" else "alert") }}
+    <div><strong>{{ notice[1] }}.</strong> <p>{{ notice[2] }}</p></div></div>
+{% endif %}
+<form method="post" action="/admin/creditos/interruptores" class="panel cr-switches" data-submit-once>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label class="cr-switch"><input type="checkbox" name="cobro" value="1" {% if enforced %}checked{% endif %}>
+    <span><strong>Cobrar créditos</strong> <span class="tag {{ 'tag-ok' if enforced }}">{{ "encendido" if enforced else "apagado" }}</span>
+      <small>Cada análisis descuenta créditos; sin saldo no se puede analizar. Las cuentas administradoras no gastan.</small></span></label>
+  <label class="cr-switch"><input type="checkbox" name="restricciones" value="1" {% if restrictions %}checked{% endif %}>
+    <span><strong>Limitar funciones por nivel</strong> <span class="tag {{ 'tag-ok' if restrictions }}">{{ "encendido" if restrictions else "apagado" }}</span>
+      <small>Cada cuenta solo usa lo que permite su nivel (pestaña Niveles → «Puede usar además»).</small></span></label>
+  <button class="btn btn-sm" type="submit">Guardar</button>
+</form>
+{% if impact and not restrictions %}
+<div class="alert alert-compact" data-tone="warn" role="status">{{ ui.icon("alert") }}
+  <div><strong>Antes de activar las restricciones:</strong> estas cuentas usaron «Comparar» y no tendrían permiso:
+    {% for i in impact %}{{ i.email }} ({{ i.n }} vez/veces){{ ", " if not loop.last }}{% endfor %}.</div></div>
+{% endif %}
+
+<div class="tabs cr-tabs" role="tablist" aria-label="Secciones de créditos" data-tabs>
+  <button type="button" class="tab" role="tab" id="tab-cuentas" aria-controls="cuentas" aria-selected="true">Cuentas <span class="count">{{ rows | length }}</span></button>
+  <button type="button" class="tab" role="tab" id="tab-niveles" aria-controls="niveles" aria-selected="false">Niveles</button>
+  <button type="button" class="tab" role="tab" id="tab-costos" aria-controls="costos" aria-selected="false">Costos</button>
+  <button type="button" class="tab" role="tab" id="tab-historial" aria-controls="historial" aria-selected="false">Historial</button>
+  <button type="button" class="tab" role="tab" id="tab-resumen" aria-controls="resumen" aria-selected="false">Resumen del mes</button>
+</div>
+
+{# ================= Cuentas ================= #}
+<section id="cuentas" role="tabpanel" aria-labelledby="tab-cuentas" class="tabpanel cr-panel">
+  <div class="cr-accounts">
+  {% for r in rows %}
+    <article class="panel cr-acc" aria-labelledby="acc-{{ r.user.id }}">
+      <div class="cr-acc-head">
+        <div class="cr-acc-who">
+          <strong class="cr-acc-email" id="acc-{{ r.user.id }}">{{ r.user.email }}</strong>
+          <span class="cr-acc-meta"><span class="tag">{{ r.plan }}</span>
+            {% if r.user.status != "active" %}<span class="tag">{{ {"pending": "Pendiente", "disabled": "Desactivada"}[r.user.status] }}</span>{% endif %}</span>
+        </div>
+        <dl class="cr-acc-stats">
+          <div><dt>Disponibles</dt><dd>{% if r.unlimited %}∞{% else %}<strong>{{ r.balance }}</strong><span class="muted"> / {{ r.cap }}</span>{% endif %}</dd>
+            {% if r.extra %}<dd class="muted small">+{{ r.extra }} extra</dd>{% endif %}
+            {% if r.reserved %}<dd class="muted small">{{ r.reserved }} en uso</dd>{% endif %}</div>
+          <div><dt>Usados este mes</dt><dd><strong>{{ r.used }}</strong></dd></div>
+        </dl>
+        <p class="cr-acc-next small">{{ r.next.text if r.next else "—" }}</p>
+        <div class="cr-acc-actions">
+          {% if not r.unlimited %}<button type="button" class="btn btn-sm" data-toggle-target="manage-{{ r.user.id }}" aria-expanded="false" aria-controls="manage-{{ r.user.id }}">Gestionar</button>{% endif %}
+          <a class="btn btn-ghost btn-sm" href="/admin/creditos?usuario={{ r.user.id }}#historial">Historial</a>
+        </div>
+      </div>
+      {% if not r.unlimited %}
+      <div class="cr-manage-grid" id="manage-{{ r.user.id }}" hidden>
+        <form method="post" action="/admin/creditos/usuario/{{ r.user.id }}/otorgar" class="cr-form" data-submit-once>
+          <h3 class="cr-form-title">Dar o quitar créditos</h3>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="cr-form-row">
+            <div class="field"><label for="tipo-{{ r.user.id }}">Acción</label>
+              <select id="tipo-{{ r.user.id }}" name="tipo"><option value="grant">Dar créditos</option><option value="remove">Quitar créditos</option></select></div>
+            <div class="field"><label for="cant-{{ r.user.id }}">Cantidad</label>
+              <input id="cant-{{ r.user.id }}" name="cantidad" type="number" min="1" max="10000000" step="1" required inputmode="numeric"></div>
+          </div>
+          <div class="field"><label for="mot-{{ r.user.id }}">Motivo</label>
+            <input type="text" id="mot-{{ r.user.id }}" name="motivo" maxlength="300" required placeholder="Ej.: proyecto especial de diciembre"></div>
+          <p class="hint small">Pueden pasar del máximo. Mientras tenga más del máximo, no recibe recargas automáticas.</p>
+          <button class="btn btn-sm" type="submit">Guardar</button>
+        </form>
+        <form method="post" action="/admin/creditos/usuario/{{ r.user.id }}/nivel" class="cr-form" data-submit-once>
+          <h3 class="cr-form-title">Cambiar nivel</h3>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="field"><label for="nivel-{{ r.user.id }}">Nuevo nivel</label>
+            <select id="nivel-{{ r.user.id }}" name="nivel">{% for p in plans if p.refill_mode != "unlimited" %}<option value="{{ p.id }}" {% if p.id == r.plan_id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></div>
+          <div class="field"><label for="nm-{{ r.user.id }}">Motivo</label><input type="text" id="nm-{{ r.user.id }}" name="motivo" maxlength="300" required></div>
+          <p class="hint small">Conserva los créditos que tiene; el cambio no regala una recarga.</p>
+          <button class="btn btn-sm" type="submit">Cambiar nivel</button>
+        </form>
+        <form method="post" action="/admin/creditos/usuario/{{ r.user.id }}/excepcion" class="cr-form" data-submit-once>
+          <h3 class="cr-form-title">Permiso o límite temporal</h3>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="field"><label for="et-{{ r.user.id }}">¿Qué quieres darle?</label>
+            <select id="et-{{ r.user.id }}" name="tipo" data-show-switch>{% for k, v in override_kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+          <div class="field" data-show-when="feature"><label for="eo-{{ r.user.id }}">Operación</label>
+            <select id="eo-{{ r.user.id }}" name="operacion">{% for k, v in features.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+          <div class="cr-form-row">
+            <div class="field" data-show-when="cap refill_amount refill_interval_s"><label for="ev-{{ r.user.id }}">Valor</label>
+              <input id="ev-{{ r.user.id }}" name="valor" type="number" min="0" step="1" value="1" inputmode="numeric"></div>
+            <div class="field"><label for="ed-{{ r.user.id }}">Durante (días)</label>
+              <input id="ed-{{ r.user.id }}" name="dias" type="number" min="1" max="365" step="1" value="30" inputmode="numeric"></div>
+          </div>
+          <div class="field"><label for="em-{{ r.user.id }}">Motivo</label>
+            <input type="text" id="em-{{ r.user.id }}" name="motivo" maxlength="300" required></div>
+          <p class="hint small">Vence sola al terminar el plazo. Vacío = sin vencimiento.</p>
+          <button class="btn btn-sm" type="submit">Dar permiso</button>
+        </form>
+      </div>
+      {% endif %}
+    </article>
+  {% endfor %}
+  </div>
+
+  <h2 class="section-title cr-sub" id="h-excepciones">Permisos y límites temporales</h2>
+  <div class="panel table-wrap">
+    <table class="table">
+      <caption class="sr-only">Excepciones</caption>
+      <thead><tr><th scope="col">Cuenta</th><th scope="col">Qué se dio</th><th scope="col">Estado</th><th scope="col">Desde</th>
+        <th scope="col">Vence</th><th scope="col">Dado por</th><th scope="col">Motivo</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead>
+      <tbody>
+      {% for o in overrides %}
+        <tr><td>{{ o.who }}</td><td>{{ o.label }}</td><td>{{ o.state }}{% if o.days_left is not none %} <span class="muted small">({{ o.days_left }} días)</span>{% endif %}</td>
+          <td>{{ o.created_human }}</td><td>{{ o.expires_human }}</td><td>{{ o.by }}</td><td>{{ o.reason }}</td>
+          <td>{% if o.active %}<form method="post" action="/admin/creditos/excepcion/{{ o.id }}/revocar" data-submit-once>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-ghost btn-sm" type="submit">Quitar</button></form>{% endif %}</td></tr>
+      {% else %}
+        <tr><td colspan="8" class="muted">Ninguna cuenta tiene permisos o límites temporales.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{# ================= Niveles ================= #}
+<section id="niveles" role="tabpanel" aria-labelledby="tab-niveles" class="tabpanel cr-panel" hidden>
+  <p class="hint cr-intro"><strong>Estándar</strong> recibe sus créditos de una vez cada semana (no se acumulan).
+    <strong>Premium</strong> los va recuperando de a poco cada hora. <strong>Administrador</strong> no gasta créditos.</p>
+  <div class="cr-plans">
+  {% for p in plans + [None] %}
+    {% set k = p.id if p else "nuevo" %}
+    {% set mode = p.refill_mode if p else "weekly_reset" %}
+    <details class="panel cr-plan">
+      <summary class="cr-plan-sum">
+        <span class="cr-plan-name">{{ p.name if p else "+ Crear un nivel nuevo" }}</span>
+        {% if p %}
+          <span class="muted small">{% if mode == "weekly_reset" %}{{ p.cap }} créditos cada {{ weekdays[p.renewal_weekday] }} a las {{ p.renewal_time }}{% elif mode == "hourly_regen" %}+{{ p.refill_amount }} cada {{ p.refill_interval_s // 60 }} min, hasta {{ p.cap }}{% else %}{{ refill_modes[mode] }}{% endif %}</span>
+          {% for f in p.features %}<span class="tag tag-ok">{{ features.get(f, f) }}</span>{% endfor %}
+        {% endif %}
+        {{ ui.icon("chevron", "icon-sm chev") }}
+      </summary>
+      <form method="post" action="/admin/creditos/niveles" class="cr-plan-form" data-submit-once aria-label="{{ p.name if p else 'Nuevo nivel' }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="nivel_id" value="{{ p.id if p else '' }}">
+        <div class="cr-plan-grid">
+          <div class="field"><label for="pn-{{ k }}">Nombre</label><input type="text" id="pn-{{ k }}" name="nombre" maxlength="40" required value="{{ p.name if p else '' }}"></div>
+          {% if not p or not p.code %}
+          <div class="field"><label for="pr-{{ k }}">Cómo recibe créditos</label>
+            <select id="pr-{{ k }}" name="recarga" data-show-switch>{% for m, label in refill_modes.items() if m != "unlimited" %}<option value="{{ m }}" {% if m == mode %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+          {% endif %}
+          {% if mode != "unlimited" %}
+          <div class="field"><label for="pt-{{ k }}">Máximo de créditos</label><input id="pt-{{ k }}" name="tope" type="number" min="0" step="1" value="{{ p.cap if p else 30 }}" required inputmode="numeric"></div>
+          <div class="field"><label for="pc-{{ k }}">Créditos que recibe cada vez</label><input id="pc-{{ k }}" name="cantidad" type="number" min="0" step="1" value="{{ p.refill_amount if p else 30 }}" required inputmode="numeric"></div>
+          <div class="field" {% if p and p.code %}{% if mode != "hourly_regen" %}hidden{% endif %}{% else %}data-show-when="hourly_regen"{% endif %}><label for="pi-{{ k }}">Cada cuántos minutos</label><input id="pi-{{ k }}" name="intervalo_min" type="number" min="1" step="1" value="{{ (p.refill_interval_s // 60) if p and p.refill_mode == 'hourly_regen' else 60 }}" inputmode="numeric"></div>
+          <div class="field" {% if p and p.code %}{% if mode != "weekly_reset" %}hidden{% endif %}{% else %}data-show-when="weekly_reset"{% endif %}><label for="pd-{{ k }}">Día de la semana</label>
+            <select id="pd-{{ k }}" name="dia">{% for d in weekdays %}<option value="{{ loop.index0 }}" {% if p and p.renewal_weekday == loop.index0 %}selected{% endif %}>{{ d }}</option>{% endfor %}</select></div>
+          <div class="field" {% if p and p.code %}{% if mode != "weekly_reset" %}hidden{% endif %}{% else %}data-show-when="weekly_reset"{% endif %}><label for="ph-{{ k }}">Hora (Chile)</label><input id="ph-{{ k }}" name="hora" type="time" value="{{ p.renewal_time if p else '00:00' }}" required></div>
+          {% else %}
+          <input type="hidden" name="tope" value="0"><input type="hidden" name="cantidad" value="0">
+          <p class="hint cr-wide">Ilimitado: no gasta créditos y puede usar todas las operaciones. Lo tienen automáticamente las cuentas administradoras.</p>
+          {% endif %}
+        </div>
+        {% if mode != "unlimited" %}
+        <fieldset class="cr-features"><legend>Puede usar además</legend>
+          {% for f, label in features.items() %}<label class="cr-check"><input type="checkbox" name="operaciones" value="{{ f }}" {% if p and f in p.features %}checked{% endif %}><span>{{ label }}</span></label>{% endfor %}
+          <p class="hint small">Analizar, volver a analizar y ver informes está disponible en todos los niveles.</p>
+        </fieldset>
+        <details class="cr-advanced">
+          <summary>Límites opcionales {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+          <div class="cr-plan-grid">
+            <div class="field"><label for="pld-{{ k }}">Máximo por día</label><input id="pld-{{ k }}" name="diario" type="number" min="0" step="1" value="{{ p.daily_limit if p and p.daily_limit is not none else '' }}" placeholder="sin límite" inputmode="numeric"></div>
+            <div class="field"><label for="plw-{{ k }}">Máximo por semana</label><input id="plw-{{ k }}" name="semanal" type="number" min="0" step="1" value="{{ p.weekly_limit if p and p.weekly_limit is not none else '' }}" placeholder="sin límite" inputmode="numeric"></div>
+            <div class="field"><label for="plm-{{ k }}">Máximo por mes</label><input id="plm-{{ k }}" name="mensual" type="number" min="0" step="1" value="{{ p.monthly_limit if p and p.monthly_limit is not none else '' }}" placeholder="sin límite" inputmode="numeric"></div>
+            <div class="field"><label for="pls-{{ k }}">Análisis al mismo tiempo</label><input id="pls-{{ k }}" name="simultaneas" type="number" min="1" max="50" step="1" value="{{ p.max_concurrent if p and p.max_concurrent is not none else '' }}" placeholder="sin límite" inputmode="numeric"></div>
+          </div>
+        </details>
+        {% endif %}
+        <button class="btn btn-sm" type="submit">{{ "Guardar cambios" if p else "Crear nivel" }}</button>
+      </form>
+    </details>
+  {% endfor %}
+  </div>
+  <form method="post" action="/admin/creditos/roles" class="panel cr-roles" data-submit-once>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="rol-user"><strong>Las cuentas nuevas empiezan en</strong></label>
+    <select id="rol-user" name="user">{% for p in plans if p.refill_mode != "unlimited" %}<option value="{{ p.id }}" {% if role_plans.get("user") == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+    <button class="btn btn-ghost btn-sm" type="submit">Guardar</button>
+  </form>
+</section>
+
+{# ================= Costos ================= #}
+<section id="costos" role="tabpanel" aria-labelledby="tab-costos" class="tabpanel cr-panel" hidden>
+  <p class="hint cr-intro">Un análisis cuesta lo de su tipo más lo de cada módulo elegido, menos el descuento si es un reanálisis.
+    «Provisional» = valor inicial, aún sin revisar con las mediciones.</p>
+  <div class="cr-two">
+    <form method="post" action="/admin/creditos/costos" class="panel cr-costs" data-submit-once>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <table class="table">
+        <caption class="sr-only">Costos en créditos</caption>
+        <thead><tr><th scope="col">Operación</th><th scope="col" class="num">Créditos</th></tr></thead>
+        <tbody>
+        {% for code, c in costs.items() %}
+          <tr><td><label for="c-{{ loop.index }}">{{ c.label }}</label>{% if c.provisional %} <span class="tag tag-xs">provisional</span>{% endif %}</td>
+            <td class="num"><input id="c-{{ loop.index }}" class="cr-num" name="costo:{{ code }}" type="number" min="0" max="{{ 100 if code == 'op:rescan_discount_pct' else 100000 }}" step="1" value="{{ c.cost }}" required inputmode="numeric"></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <button class="btn btn-sm" type="submit">Guardar costos</button>
+    </form>
+    <div>
+      <h2 class="section-title cr-sub" id="h-medicion">Lo que realmente consume cada módulo</h2>
+      <p class="hint">Promedio de los análisis terminados. Sirve para decidir los costos.</p>
+      <div class="panel table-wrap">
+        <table class="table">
+          <caption class="sr-only">Consumo medido por módulo</caption>
+          <thead><tr><th scope="col">Módulo</th><th scope="col" class="num">Análisis</th><th scope="col" class="num">Tiempo prom.</th><th scope="col" class="num">Peticiones prom.</th></tr></thead>
+          <tbody>
+          {% for m in module_stats %}
+            <tr><td>{{ costs.get('module:' ~ m.module, {}).get('label', m.module) }}</td><td class="num">{{ m.runs }}</td>
+              <td class="num">{{ m.avg_seconds }} s</td><td class="num">{{ m.avg_requests }}</td></tr>
+          {% else %}
+            <tr><td colspan="4" class="muted">Todavía no hay mediciones.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+{# ================= Historial ================= #}
+<section id="historial" role="tabpanel" aria-labelledby="tab-historial" class="tabpanel cr-panel" hidden>
+  <form method="get" action="/admin/creditos#historial" class="cr-filter" id="h-historial">
+    <label for="f-usuario" class="small">Cuenta</label>
+    <select id="f-usuario" name="usuario"><option value="">Todas</option>{% for r in rows %}<option value="{{ r.user.id }}" {% if filter_user == r.user.id %}selected{% endif %}>{{ r.user.email }}</option>{% endfor %}</select>
+    <label for="f-tipo" class="small">Tipo</label>
+    <select id="f-tipo" name="tipo"><option value="">Todos</option>{% for k, v in kind_labels.items() %}<option value="{{ k }}" {% if filter_kind == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+    <button class="btn btn-ghost btn-sm" type="submit">Filtrar</button>
+  </form>
+  <div class="panel table-wrap">
+    <table class="table">
+      <caption class="sr-only">Movimientos de créditos, del más reciente al más antiguo</caption>
+      <thead><tr><th scope="col">Fecha</th><th scope="col">Cuenta</th><th scope="col">Movimiento</th><th scope="col" class="num">Cambio</th>
+        <th scope="col" class="num">Quedó en</th><th scope="col">Detalle</th><th scope="col">Hecho por</th></tr></thead>
+      <tbody>
+      {% for h in history %}
+        <tr><td>{{ h.at_human }}</td><td>{{ h.who }}</td><td>{{ h.kind_label }}</td>
+          <td class="num">{{ "%+d"|format(h.delta) if h.delta else "0" }}</td><td class="num">{{ h.balance_after }}</td>
+          <td>{{ h.reason or {"scan": "Análisis", "rescan": "Reanálisis", "compare": "Comparación", "monitor": "Monitoreo"}.get(h.operation, h.operation) or "—" }}</td><td>{{ h.by }}</td></tr>
+      {% else %}
+        <tr><td colspan="7" class="muted">Sin movimientos registrados.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h2 class="section-title cr-sub" id="h-cambios">Cambios de nivel</h2>
+  <div class="panel table-wrap">
+    <table class="table">
+      <caption class="sr-only">Cambios de nivel</caption>
+      <thead><tr><th scope="col">Fecha</th><th scope="col">Cuenta</th><th scope="col">De</th><th scope="col">A</th>
+        <th scope="col" class="num">Créditos</th><th scope="col">Hecho por</th><th scope="col">Motivo</th></tr></thead>
+      <tbody>
+      {% for t in tier_changes %}
+        <tr><td>{{ t.at_human }}</td><td>{{ t.who }}</td><td>{{ t.from_plan }}</td><td>{{ t.to_plan }}</td>
+          <td class="num">{{ t.balance }}</td><td>{{ t.by }}</td><td>{{ t.reason }}</td></tr>
+      {% else %}
+        <tr><td colspan="7" class="muted">Sin cambios de nivel.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{# ================= Resumen del mes ================= #}
+<section id="resumen" role="tabpanel" aria-labelledby="tab-resumen" class="tabpanel cr-panel" hidden>
+  <div class="kpis kpis-4">
+    <div class="kpi"><span class="kpi-value">{{ stats.real_credits }}</span><span class="kpi-label">Créditos gastados</span><span class="kpi-sub">en {{ stats.real_ops }} operaciones</span></div>
+    <div class="kpi"><span class="kpi-value">{{ stats.refund_credits }}</span><span class="kpi-label">Créditos devueltos</span><span class="kpi-sub">{{ stats.refund_ops }} análisis fallidos o interrumpidos</span></div>
+    <div class="kpi"><span class="kpi-value">{{ stats.exempt_ops }}</span><span class="kpi-label">Operaciones de administradores</span><span class="kpi-sub">habrían costado {{ stats.exempt_credits }}; no cuentan como gasto</span></div>
+    <div class="kpi"><span class="kpi-value">{{ stats.estimated }}</span><span class="kpi-label">Gasto estimado</span><span class="kpi-sub">{{ stats.estimated_runs }} análisis terminados · {{ stats.failed_runs }} fallidos</span></div>
+  </div>
+  <div class="cr-two cr-gap">
+    <div class="panel table-wrap"><table class="table">
+      <caption class="sr-only">Cuentas por nivel</caption>
+      <thead><tr><th scope="col">Nivel</th><th scope="col" class="num">Cuentas</th><th scope="col" class="num">Créditos en total</th></tr></thead>
+      <tbody>{% for t in stats.by_tier %}<tr><td>{{ t.tier }}</td><td class="num">{{ t.accounts }}</td><td class="num">{{ t.balance }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <div class="panel table-wrap"><table class="table">
+      <caption class="sr-only">Gasto por operación</caption>
+      <thead><tr><th scope="col">Operación</th><th scope="col" class="num">Veces</th><th scope="col" class="num">Créditos</th></tr></thead>
+      <tbody>{% for o in stats.by_op %}<tr><td>{{ o.label }}{% if o.exempt %} <span class="tag tag-xs">administrador</span>{% endif %}</td><td class="num">{{ o.n }}</td><td class="num">{{ o.credits }}</td></tr>
+      {% else %}<tr><td colspan="3" class="muted">Sin gasto este mes.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+</section>
+{% endautoescape %}{% endblock %}

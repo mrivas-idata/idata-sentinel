@@ -13,6 +13,7 @@ from idata_sentinel.storage.crypto import (
     generate_key,
 )
 from idata_sentinel.storage.db import ScanStore
+from tests.auth_helpers import scan_store  # noqa: E402
 
 TARGET = "https://cliente.test"
 
@@ -84,7 +85,7 @@ def test_cipher_from_env_without_key(monkeypatch):
 
 def test_store_without_key_writes_plaintext(tmp_path, monkeypatch):
     monkeypatch.delenv(ENV_KEY, raising=False)
-    store = ScanStore(tmp_path / "claro.db")
+    store = scan_store(tmp_path / "claro.db")
     _record(store)
 
     raw, encrypted = _raw_row(store)
@@ -94,7 +95,7 @@ def test_store_without_key_writes_plaintext(tmp_path, monkeypatch):
 
 
 def test_store_with_key_encrypts_the_sensitive_blobs(tmp_path):
-    store = ScanStore(tmp_path / "cifrado.db", cipher=FernetCipher(generate_key()))
+    store = scan_store(tmp_path / "cifrado.db", cipher=FernetCipher(generate_key()))
     _record(store)
 
     raw, encrypted = _raw_row(store)
@@ -106,7 +107,7 @@ def test_store_with_key_encrypts_the_sensitive_blobs(tmp_path):
 
 
 def test_encrypted_record_round_trips(tmp_path):
-    store = ScanStore(tmp_path / "cifrado.db", cipher=FernetCipher(generate_key()))
+    store = scan_store(tmp_path / "cifrado.db", cipher=FernetCipher(generate_key()))
     _record(store)
 
     record = store.latest_scan(TARGET)
@@ -118,7 +119,7 @@ def test_encrypted_record_round_trips(tmp_path):
 def test_queryable_columns_stay_in_the_clear(tmp_path):
     """Compromiso deliberado: objetivo, fecha y score se consultan sin descifrar."""
     key = generate_key()
-    store = ScanStore(tmp_path / "cifrado.db", cipher=FernetCipher(key))
+    store = scan_store(tmp_path / "cifrado.db", cipher=FernetCipher(key))
     _record(store)
 
     with store._connect() as conn:
@@ -129,7 +130,7 @@ def test_queryable_columns_stay_in_the_clear(tmp_path):
 
 
 def test_history_and_baseline_work_encrypted(tmp_path):
-    store = ScanStore(tmp_path / "cifrado.db", cipher=FernetCipher(generate_key()))
+    store = scan_store(tmp_path / "cifrado.db", cipher=FernetCipher(generate_key()))
     _record(store)
     store.record_scan(target=TARGET, mode="passive", score=80, grade="B",
                       findings=[], artifacts={}, scanned_at="2026-08-01T00:00:00+00:00")

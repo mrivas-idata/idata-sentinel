@@ -27,21 +27,22 @@
   {% else %}con aprobación (las solicitudes quedan pendientes hasta que las actives){% endif %}.</p>
 
 <div class="panel table-wrap">
-  <table class="table">
+  <table class="table users-table">
     <caption class="sr-only">Cuentas registradas</caption>
-    <thead><tr><th scope="col">Correo</th><th scope="col">Nombre</th><th scope="col">Rol</th><th scope="col">Estado</th>
-      <th scope="col">Creada</th><th scope="col">Último ingreso</th><th scope="col">Acciones</th></tr></thead>
+    <thead><tr><th scope="col">Cuenta</th><th scope="col">Tipo de cuenta</th><th scope="col">Estado</th>
+      <th scope="col" class="num">Créditos</th>
+      <th scope="col"><span class="sr-only">Acciones</span></th></tr></thead>
     <tbody>
     {% for u in users %}
       <tr>
-        <td>{{ u.email }}{% if u.is_self %} <span class="muted small">(tú)</span>{% endif %}</td>
-        <td>{{ u.name or "—" }}</td>
-        <td>{{ "Administración" if u.role == "admin" else "Usuario" }}</td>
+        <td><span class="u-email">{{ u.email }}</span>{% if u.is_self %} <span class="muted small">(tú)</span>{% endif %}
+          {% if u.name %}<span class="u-name">{{ u.name }}</span>{% endif %}
+          <span class="u-name">Creada {{ u.created_human }} · Último ingreso: {{ u.last_login_human }}</span></td>
+        <td>{% if u.role == "admin" %}<span class="tag tag-ok">Administrador</span>{% else %}<span class="tag">{{ u.credit.plan if u.credit else "Usuario" }}</span>{% endif %}</td>
         <td>{{ {"active": "Activa", "pending": "Pendiente", "disabled": "Desactivada"}[u.status] }}</td>
-        <td>{{ u.created_human }}</td>
-        <td>{{ u.last_login_human }}</td>
+        <td class="num">{% if not u.credit %}—{% elif u.credit.unlimited %}∞{% else %}<strong>{{ u.credit.balance }}</strong><span class="muted small"> / {{ u.credit.cap }}</span>{% endif %}</td>
         <td>
-          <div class="page-head-actions">
+          <div class="u-actions">
           {% if not u.is_self %}
             <form method="post" action="/admin/usuarios/{{ u.id }}/estado" data-submit-once>
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -53,10 +54,20 @@
                 <button class="btn btn-sm" type="submit">Activar</button>
               {% endif %}
             </form>
+            <form method="post" action="/admin/usuarios/{{ u.id }}/rol" data-submit-once>
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              {% if u.role == "admin" %}
+                <input type="hidden" name="rol" value="user">
+                <button class="btn btn-ghost btn-sm" type="submit" title="Pasa a usuario y a nivel Estándar">Quitar administración</button>
+              {% else %}
+                <input type="hidden" name="rol" value="admin">
+                <button class="btn btn-ghost btn-sm" type="submit" title="Pasa a administración y a nivel Administrador">Hacer administrador</button>
+              {% endif %}
+            </form>
           {% endif %}
             <form method="post" action="/admin/usuarios/{{ u.id }}/restablecer" data-submit-once>
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              <button class="btn btn-ghost btn-sm" type="submit">Enlace para nueva contraseña</button>
+              <button class="btn btn-ghost btn-sm" type="submit" title="Genera un enlace para que la persona cree una contraseña nueva">Restablecer contraseña</button>
             </form>
           </div>
         </td>
