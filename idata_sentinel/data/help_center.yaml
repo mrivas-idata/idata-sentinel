@@ -1,0 +1,157 @@
+# Centro de aprendizaje de /ayuda. Cada guía describe una función que existe en la
+# aplicación; `link` apunta a su ruta real. Las guías con `context: true` también
+# se abren como ayuda contextual desde los botones «?» de cada módulo.
+
+intro:
+  title: "Qué es IDATA SENTINEL"
+  text: >-
+    IDATA SENTINEL revisa la seguridad y la protección de datos personales de sitios web.
+    Observa lo que el sitio entrega públicamente (cabeceras, certificados, cookies, rastreadores,
+    formularios y DNS), lo traduce en hallazgos con su gravedad y te dice cómo corregirlos.
+  uses:
+    - Saber cómo está protegido un sitio y qué corregir primero.
+    - Comparar varios sitios con los mismos criterios.
+    - Volver a analizar y comprobar qué mejoró o empeoró.
+    - Entregar un informe en PDF comprensible para equipos técnicos y no técnicos.
+
+first_steps:
+  - title: Recorre la plataforma
+    text: "El menú lateral te lleva al panel principal, a los objetivos analizados, al comparador, a las prioridades y a esta ayuda."
+    link: "/"
+    link_label: "Ir al panel principal"
+  - title: Agrega una página web
+    text: "En «Nuevo análisis» escribe la dirección completa, con https://. Cada dirección analizada se convierte en un objetivo."
+    link: "/nuevo"
+    link_label: "Nuevo análisis"
+  - title: Inicia el análisis
+    text: "Elige «Análisis pasivo» si no tienes autorización escrita del titular. Deja marcada la opción de guardar el resultado para poder ver su historial."
+    link: "/nuevo"
+    link_label: "Configurar un análisis"
+  - title: Interpreta los resultados
+    text: "Empieza por la puntuación y la lista «Revisar primero». Cada hallazgo explica qué se detectó, por qué importa y cómo solucionarlo."
+  - title: Ajusta tus prioridades (opcional)
+    text: "Indica qué aspectos son más importantes para ti y obtén una puntuación personalizada, sin cambiar la gravedad de ningún hallazgo."
+    link: "/prioridades"
+    link_label: "Configurar prioridades"
+
+guides:
+  - key: objetivos
+    title: "Objetivos"
+    icon: "target"
+    summary: "Cada sitio analizado es un objetivo. Sus análisis guardados forman su historial."
+    steps:
+      - Abre un objetivo desde el menú lateral o desde la tabla del panel principal.
+      - Verás su último análisis guardado.
+      - Usa «Eliminar» para quitarlo del panel; su historial se conserva y puedes restaurarlo.
+    tip: "Eliminar un objetivo no borra sus análisis ni sus evidencias."
+    link: "/"
+    link_label: "Ver objetivos"
+
+  - key: auditorias
+    title: "Análisis y auditorías"
+    icon: "shield"
+    summary: "El análisis pasivo solo lee información pública. La auditoría requiere autorización escrita del titular."
+    steps:
+      - Ve a «Nuevo análisis» e ingresa la dirección.
+      - Elige el tipo de análisis y los módulos.
+      - Si eliges auditoría, registra quién autoriza, el contrato y los dominios en alcance.
+      - Inicia el diagnóstico; verás el progreso y luego el informe.
+    tip: "Analiza solo activos propios o con autorización expresa (Ley 21.459)."
+    link: "/nuevo"
+    link_label: "Nuevo análisis"
+    context: true
+
+  - key: resultados
+    title: "Resultados y puntuación"
+    icon: "grid"
+    summary: "El informe muestra una puntuación técnica de 0 a 100, su nota (A a F), los hallazgos y qué los causa."
+    steps:
+      - Mira la puntuación técnica y su nota.
+      - Revisa «¿Qué influye en tu puntuación?» para ver qué aspectos restan más puntos.
+      - Usa «Corrige primero» para saber cuántos puntos recuperarías con cada corrección.
+      - Compara con la puntuación personalizada si configuraste prioridades.
+    tip: "La puntuación describe lo observado en ese momento; no es una garantía de seguridad ni una certificación legal."
+    context: true
+
+  - key: hallazgos
+    title: "Hallazgos y severidades"
+    icon: "alert"
+    summary: "Un hallazgo es un problema o advertencia detectado. La severidad indica su gravedad técnica."
+    steps:
+      - Filtra por severidad, aspecto o categoría, o busca por texto.
+      - Abre un hallazgo para ver qué se detectó, por qué importa y cómo solucionarlo.
+      - Despliega «Ver detalles técnicos» para ver la evidencia y las referencias.
+      - Pulsa un término técnico subrayado para ver su explicación.
+    tip: "Crítica y alta: corrígelas primero. Media: planifícalas. Baja: mejoras recomendadas. La prioridad personalizada no cambia estas severidades."
+    context: true
+
+  - key: comparador
+    title: "Comparador de sitios"
+    icon: "layers"
+    summary: "Compara dos o más sitios con sus últimos análisis guardados."
+    steps:
+      - Abre «Comparar sitios».
+      - Marca los objetivos ya analizados o agrega direcciones nuevas (se analizarán en modo pasivo).
+      - Quita los que no quieras antes de comparar.
+      - En el resultado, filtra por sitio, severidad, aspecto o tipo de problema (compartido o exclusivo).
+    tip: "Si un sitio no se analizó con los mismos módulos, sus aspectos aparecen como «No evaluado» y la comparación lo advierte."
+    link: "/comparar"
+    link_label: "Comparar sitios"
+    context: true
+
+  - key: historial
+    title: "Historial y versiones"
+    icon: "clock"
+    summary: "Cada análisis guardado es una versión del sitio. Puedes compararlas y seguir cada hallazgo en el tiempo."
+    steps:
+      - Desde el informe de un objetivo, abre «Historial».
+      - Revisa el gráfico de evolución y la línea temporal de versiones.
+      - Elige dos versiones y pulsa «Comparar» para ver hallazgos nuevos, solucionados y los que cambiaron de severidad.
+      - Usa «Volver a analizar» para crear una nueva versión.
+    tip: "Las versiones anteriores nunca se sobrescriben: un hallazgo solucionado sigue registrado."
+    context: true
+
+  - key: informes
+    title: "Informes PDF"
+    icon: "print"
+    summary: "Genera un informe ejecutivo (resumen) o detallado (con evidencias) para imprimir o guardar como PDF."
+    steps:
+      - En el informe de un objetivo pulsa «Informe PDF».
+      - Elige «Ejecutivo» o «Detallado» y si incluir la comparación con la versión anterior.
+      - Pulsa «Imprimir / Guardar PDF» y elige «Guardar como PDF» en el diálogo del navegador.
+      - Si la instalación lo permite, también verás «Descargar PDF».
+    tip: "El informe usa solo los datos guardados del análisis; nada se completa con valores de ejemplo."
+    context: true
+
+  - key: prioridades
+    title: "Prioridades personalizadas"
+    icon: "scale"
+    summary: "Decide qué aspectos importan más en tu evaluación y obtén una puntuación personalizada."
+    steps:
+      - Abre «Prioridades».
+      - Elige un nivel para cada aspecto (de «Muy alta» a «No prioritaria»).
+      - Observa la vista previa antes y después con un sitio ya analizado.
+      - Guarda. Los próximos análisis registrarán esta configuración.
+    tip: "La prioridad nunca cambia la severidad técnica ni oculta hallazgos. Con todo en «Media», la puntuación personalizada es igual a la técnica."
+    link: "/prioridades"
+    link_label: "Configurar prioridades"
+    context: true
+
+analysis_flow:
+  - title: Recopila
+    text: "Pide la página, sus cabeceras, el certificado, robots.txt, el sitemap y los registros DNS, como lo haría un navegador."
+  - title: Revisa
+    text: "Cada control compara lo observado con buenas prácticas (por ejemplo, si existe HSTS o si una cookie tiene Secure)."
+  - title: Clasifica
+    text: "Cada hallazgo recibe una severidad (crítica a baja) y una probabilidad."
+  - title: Puntúa
+    text: "La puntuación parte de 100 y resta según severidad y probabilidad, con retorno decreciente y un tope cuando hay hallazgos graves."
+  - title: Explica
+    text: "Traduce cada hallazgo a qué se detectó, por qué importa y cómo corregirlo."
+
+limitations:
+  - "Es una fotografía del momento: el sitio puede cambiar después."
+  - Solo ve lo que el sitio entrega públicamente (o lo autorizado en una auditoría).
+  - Un cortafuegos o una protección anti-bot puede impedir ver el sitio real; Sentinel lo advierte.
+  - La ausencia de hallazgos no garantiza que no existan vulnerabilidades.
+  - Las señales de la Ley 21.719 son técnicas; no reemplazan una evaluación legal.

@@ -1,0 +1,200 @@
+{% import "components.html.jinja2" as ui %}
+{% autoescape true %}
+<!DOCTYPE html>
+<html lang="es" data-theme="dark" data-theme-pref="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>{% block title %}IDATA Sentinel{% endblock %}</title>
+{#- Tema, estado del panel lateral y marca .js antes del primer pintado: sin parpadeo. -#}
+<script nonce="{{ csp_nonce }}">
+(function(){var p="dark",c=false;try{p=localStorage.getItem("sentinel-theme")||"dark";c=localStorage.getItem("sentinel-sidebar")==="collapsed";}catch(e){}
+var t=p==="system"?(window.matchMedia&&matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):(p==="light"?"light":"dark");
+var r=document.documentElement;r.setAttribute("data-theme",t);r.setAttribute("data-theme-pref",p);r.className+=" js"+(c?" sb-collapsed":"");})();
+</script>
+<link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M12 2.5 4.5 5.6v6.1c0 4.6 3.2 8.9 7.5 10 4.3-1.1 7.5-5.4 7.5-10V5.6Z' fill='%230F5E9C'/></svg>">
+<script src="/static/app.js?v={{ asset_v }}" defer></script>
+{% block head %}{% endblock %}
+</head>
+<body>
+<a class="skip-link" href="#contenido">Saltar al contenido</a>
+{{ ui.sprite() }}
+
+{% macro side_link(href, icon, label, current, badge=0) %}
+<a class="side-link" href="{{ href }}" data-tip="{{ label }}" {% if current %}aria-current="page"{% endif %}>
+  {{ ui.icon(icon) }}<span class="side-text">{{ label }}</span>
+  {%- if badge %}<span class="side-badge" title="{{ badge }} cuenta(s) esperando aprobación">{{ badge }}<span class="sr-only"> cuenta(s) esperando aprobación</span></span>{% endif %}
+</a>
+{% endmacro %}
+
+<div class="shell">
+  {#- ============ Panel lateral: marca + navegación principal ============ -#}
+  <aside class="sidebar" id="menu-lateral" aria-label="Navegación principal">
+    <div class="sidebar-head">
+      {{ ui.seal(branding) }}
+      <button class="icon-btn sidebar-close" type="button" data-nav-close aria-label="Cerrar menú">{{ ui.icon("close") }}</button>
+    </div>
+
+    <nav class="side-scroll" aria-label="Secciones">
+      <a class="side-cta" href="/nuevo" data-tip="Nuevo análisis" {% if active == 'new' %}aria-current="page"{% endif %}>
+        {{ ui.icon("plus") }}<span class="side-text">Nuevo análisis</span>
+      </a>
+
+      <div class="side-group">
+        <div class="side-label"><span class="side-text">Diagnóstico</span></div>
+        {{ side_link("/", "grid", "Panel principal", active == 'dashboard') }}
+        {{ side_link("/comparar", "compare", "Comparar sitios", active == 'compare') }}
+        {{ side_link("/prioridades", "sliders", "Prioridades", active == 'priorities') }}
+      </div>
+
+      <div class="side-group">
+        <div class="side-label">
+          <span class="side-text">Objetivos analizados</span>
+          {% if targets %}<span class="side-count side-text">{{ targets | length }}</span>{% endif %}
+        </div>
+        <div class="side-targets">
+          {% for t in targets %}
+          <a class="side-link side-target" href="/objetivo?target={{ t.target | urlencode }}" data-tip="{{ t.short }}{% if t.grade %} · Nota {{ t.grade }}{% endif %}"
+             {% if active_target == t.target %}aria-current="page"{% endif %}>
+            <span class="grade-dot" data-tone="{{ ui.GRADE_TONE.get(t.grade, 'neutral') }}" aria-hidden="true">{{ t.grade or "–" }}</span>
+            <span class="side-text truncate">{{ t.short }}</span>
+            {% if t.grade %}<span class="sr-only">, nota {{ t.grade }}</span>{% endif %}
+          </a>
+          {% else %}
+          <p class="side-empty side-text">Aún no hay objetivos analizados. Inicia un análisis para verlos aquí.</p>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="side-group">
+        <div class="side-label"><span class="side-text">Recursos</span></div>
+        {{ side_link("/ayuda", "book", "Centro de ayuda", active == 'help') }}
+      </div>
+    </nav>
+
+    <div class="sidebar-foot">
+      {% if user %}
+      {% set my_credit = credit_summary(user.id) %}
+      {% if my_credit %}
+      <a class="side-credits" href="/cuenta#h-creditos" data-tip="Créditos disponibles · nivel {{ my_credit.plan }}">
+        <span class="side-credits-value">{{ "∞" if my_credit.unlimited else my_credit.balance }}</span>
+        <span class="side-text">Créditos disponibles<span class="side-credits-plan">Nivel {{ my_credit.plan }}{% if not my_credit.unlimited %} · máx. {{ my_credit.cap }}{% endif %}</span></span>
+      </a>
+      {% endif %}
+      {{ side_link("/cuenta", "lock", "Mi cuenta", active == 'account') }}
+      {% if user.is_admin %}{{ side_link("/admin/usuarios", "sliders", "Cuentas de usuario", active == 'admin', pending_accounts()) }}
+      {{ side_link("/admin/creditos", "layers", "Créditos", active == 'credits') }}{% endif %}
+      <form method="post" action="/salir" class="side-logout">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="side-link" type="submit" data-tip="Cerrar sesión ({{ user.email }})">
+          {{ ui.icon("arrow") }}<span class="side-text">Cerrar sesión<span class="sr-only"> de {{ user.email }}</span></span>
+        </button>
+      </form>
+      {% endif %}
+      <button class="side-link side-collapse" type="button" data-sidebar-toggle aria-expanded="true" data-tip="Expandir panel">
+        {{ ui.icon("chevron") }}<span class="side-text">Contraer panel</span>
+      </button>
+    </div>
+  </aside>
+  <div class="drawer-backdrop" aria-hidden="true" data-nav-close></div>
+
+  <div class="shell-main">
+    {#- ============ Encabezado: ubicación + acciones de la página ============ -#}
+    <header class="topbar">
+      <button class="icon-btn nav-toggle" type="button" data-nav-toggle aria-controls="menu-lateral" aria-expanded="false" aria-label="Abrir menú">
+        {{ ui.icon("menu") }}
+      </button>
+      <nav class="topbar-crumbs" aria-label="Ubicación">
+        <ol>{% block crumbs %}<li aria-current="page">IDATA Sentinel</li>{% endblock %}</ol>
+      </nav>
+      <div class="topbar-actions">{% block topbar_actions %}{% endblock %}</div>
+
+      <details class="menu menu-activity">
+        <summary aria-label="Análisis en curso: {{ running_jobs | length }}" title="Análisis en curso">
+          {{ ui.icon("clock", "icon-sm") }}
+          {% if running_jobs %}<span class="activity-badge">{{ running_jobs | length }}</span>{% endif %}
+        </summary>
+        <div class="menu-panel">
+          <div class="menu-title">Análisis en curso</div>
+          {% for j in running_jobs %}
+          <a class="menu-item" href="/escaneo/{{ j.id | urlencode }}">
+            <span class="spinner" aria-hidden="true"></span>
+            <span class="truncate" style="flex:1;">{{ j.host }}</span>
+            <span class="muted small">{{ j.created_human }}</span>
+          </a>
+          {% else %}
+          <p class="menu-empty">No hay análisis en ejecución. Los que inicies aparecerán aquí mientras se procesan.</p>
+          {% endfor %}
+        </div>
+      </details>
+
+      <details class="menu menu-theme">
+        <summary aria-label="Cambiar apariencia" title="Apariencia">{{ ui.icon("sun", "icon-sm") }}<span class="sr-only">Apariencia</span></summary>
+        <div class="menu-panel">
+          <fieldset class="theme-options">
+            <legend class="menu-title">Apariencia</legend>
+            <input type="radio" name="theme-pref" id="theme-dark" value="dark" data-theme-input>
+            <label for="theme-dark">{{ ui.icon("moon", "icon-sm") }} Oscuro</label>
+            <input type="radio" name="theme-pref" id="theme-light" value="light" data-theme-input>
+            <label for="theme-light">{{ ui.icon("sun", "icon-sm") }} Claro</label>
+            <input type="radio" name="theme-pref" id="theme-system" value="system" data-theme-input>
+            <label for="theme-system">{{ ui.icon("monitor", "icon-sm") }} Según el sistema</label>
+          </fieldset>
+        </div>
+      </details>
+    </header>
+
+    <main class="page" id="contenido" tabindex="-1">
+      {% block content %}{% endblock %}
+
+      <footer class="legal">
+        <p>Los resultados se basan en {% block legal_basis %}información pública observada de forma pasiva{% endblock %}.
+          No constituyen una garantía absoluta de seguridad ni una certificación legal: son una fotografía técnica del momento del análisis.</p>
+        <p><strong>Las auditorías deben realizarse únicamente sobre activos propios o para los que se cuente con autorización expresa del titular.</strong>
+          La ejecución de análisis sin autorización puede tener consecuencias legales, incluidas las contempladas en la Ley 21.459.</p>
+        <p>IDATA SENTINEL · {{ branding.company_name if branding and branding.company_name else "IDATA" }}</p>
+      </footer>
+    </main>
+  </div>
+</div>
+
+{#- Confirmación para quitar un objetivo del panel (la abre app.js desde cualquier botón «Eliminar»). -#}
+<dialog class="modal" data-delete-dialog aria-labelledby="dlg-del-title" aria-describedby="dlg-del-desc">
+  <form method="post" action="/objetivo/eliminar" data-delete-form>
+    <input type="hidden" name="target" value="" data-delete-input>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="modal-head" data-tone="critical">{{ ui.icon("trash") }}<h2 id="dlg-del-title">¿Eliminar este objetivo?</h2></div>
+    <div class="modal-body">
+      <p id="dlg-del-desc">Estás a punto de eliminar el objetivo «<strong data-delete-name></strong>» del panel.</p>
+      <div class="alert alert-compact" data-tone="neutral">
+        {{ ui.icon("info") }}
+        <div>Sus análisis, hallazgos, evidencias e historial <strong>no se borran</strong>: quedan guardados y podrás
+          restaurarlo desde «Objetivos eliminados» en el panel principal.</div>
+      </div>
+      <p class="small muted">¿Deseas continuar?</p>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-ghost" data-delete-cancel>Cancelar</button>
+      <button type="submit" class="btn btn-danger" data-delete-submit>{{ ui.icon("trash", "icon-sm") }}<span>Eliminar objetivo</span></button>
+    </div>
+  </form>
+</dialog>
+
+{#- Panel lateral de explicación: glosario de términos y ayuda contextual. Lo rellena app.js
+    con los datos de abajo; sin JavaScript, los enlaces llevan a /ayuda. -#}
+<dialog class="modal sheet" data-explain-dialog aria-labelledby="explain-title">
+  <div class="modal-head" data-tone="accent">{{ ui.icon("book") }}<h2 id="explain-title" data-explain-title>Explicación</h2>
+    <button type="button" class="icon-btn sheet-close" data-explain-close aria-label="Cerrar">{{ ui.icon("close") }}</button></div>
+  <div class="modal-body" data-explain-body></div>
+  <div class="modal-foot"><a class="btn btn-ghost btn-sm" href="/ayuda" data-explain-more>Abrir el centro de ayuda</a>
+    <button type="button" class="btn btn-sm" data-explain-close>Entendido</button></div>
+</dialog>
+<script type="application/json" id="sentinel-glossary">{{ glossary_data | tojson }}</script>
+<script type="application/json" id="sentinel-help">{{ help_data | tojson }}</script>
+
+<div class="toast" role="status" aria-live="polite" data-toast></div>
+</body>
+</html>
+{% endautoescape %}

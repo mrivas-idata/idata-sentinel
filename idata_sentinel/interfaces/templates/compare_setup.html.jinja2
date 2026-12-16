@@ -1,0 +1,104 @@
+{% extends "base.html.jinja2" %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}Comparar sitios — IDATA Sentinel{% endblock %}
+{% block crumbs %}<li>Diagnóstico</li><li aria-current="page">Comparar sitios</li>{% endblock %}
+
+{% block content %}{% autoescape true %}
+<header class="page-head">
+  <div class="page-head-main">
+    <h1 class="page-title">Comparar sitios</h1>
+    <p class="page-sub">Elige dos o más sitios para ver, lado a lado, sus puntuaciones, problemas compartidos y diferencias. Se compara el último análisis guardado de cada uno.</p>
+  </div>
+  <div class="page-head-actions">{{ ui.help_button("comparador", "Cómo funciona") }}</div>
+</header>
+
+{% if error or request.query_params.get("aviso") == "error-seguridad" %}
+  <div class="alert" data-tone="critical" role="alert" style="margin-bottom: 18px;">{{ ui.icon("alert") }}
+    <div><strong>No se pudo iniciar la comparación.</strong>
+      <p>{{ error or "La verificación de seguridad del formulario falló. Recarga la página e inténtalo de nuevo." }}</p></div></div>
+{% endif %}
+
+<form method="post" action="/comparar" data-compare-form data-max="{{ max_sites }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="layout-main-side">
+    <div class="panel">
+      <section class="step">
+        <span class="step-num" aria-hidden="true">1</span>
+        <div class="step-body">
+          <h2 class="step-title">Sitios ya analizados</h2>
+          <p class="step-desc">Marca los que quieras comparar. Se usa su análisis guardado más reciente: no se vuelve a consultar el sitio.</p>
+          {% if saved_targets %}
+          <div class="pick-list" role="group" aria-label="Sitios guardados">
+            {% for s in saved_targets %}
+            <label class="pick">
+              <input type="checkbox" name="objetivo" value="{{ s.target }}" {% if s.target in preselected %}checked{% endif %} data-compare-pick>
+              <span class="pick-body">
+                <span class="pick-host">{{ s.host }}</span>
+                <span class="pick-sub">Último análisis: {{ s.scanned_human }}</span>
+              </span>
+              <span class="grade-chip" data-tone="{{ ui.GRADE_TONE.get(s.grade, 'neutral') }}">{{ s.score }} · <strong>{{ s.grade }}</strong></span>
+            </label>
+            {% endfor %}
+          </div>
+          {% else %}
+            <div class="empty compact">{{ ui.icon("target") }}<p>Aún no hay sitios analizados y guardados. Agrega direcciones nuevas en el paso 2.</p></div>
+          {% endif %}
+        </div>
+      </section>
+
+      <section class="step">
+        <span class="step-num" aria-hidden="true">2</span>
+        <div class="step-body">
+          <h2 class="step-title">Agregar sitios nuevos <span class="tag">Opcional</span></h2>
+          <p class="step-desc">Se analizarán en modo pasivo (solo información pública) con el ritmo mínimo de peticiones, y quedarán guardados en el panel.</p>
+          <div class="url-rows" data-url-rows>
+            {% set rows = new_urls if new_urls else [""] %}
+            {% for u in rows %}
+            <div class="url-row" data-url-row>
+              <label class="visually-hidden" for="nueva-url-{{ loop.index }}">Dirección del sitio {{ loop.index }}</label>
+              <div class="input-icon">{{ ui.icon("globe", "icon-sm") }}
+                <input type="text" id="nueva-url-{{ loop.index }}" name="nueva_url" value="{{ u }}" placeholder="https://ejemplo.cl" inputmode="url" autocomplete="off"></div>
+              <button type="button" class="btn btn-ghost btn-sm" data-url-remove aria-label="Quitar esta dirección">{{ ui.icon("close", "icon-sm") }}</button>
+            </div>
+            {% endfor %}
+          </div>
+          <noscript><p class="hint">Sin JavaScript puedes agregar una dirección por envío.</p></noscript>
+          <button type="button" class="btn btn-ghost btn-sm" data-url-add hidden>{{ ui.icon("plus", "icon-sm") }} Agregar otra dirección</button>
+          <label class="check" style="margin-top: 14px;">
+            <input type="checkbox" name="autorizacion" value="1">
+            <span>Los sitios nuevos son propios o cuento con autorización de su titular para analizarlos
+              <span class="hint" style="display:block; margin-top: 2px;">Obligatorio solo si agregas direcciones nuevas (Ley 21.459).</span></span>
+          </label>
+        </div>
+      </section>
+    </div>
+
+    <aside class="sticky-side grid" style="gap: 14px;">
+      <section class="panel">
+        <div class="panel-head"><h2 class="panel-title">Selección</h2></div>
+        <div class="panel-body">
+          <p class="compare-count"><strong data-compare-count>{{ preselected | length }}</strong> sitio(s) elegido(s)</p>
+          <p class="hint">Mínimo 2 y máximo {{ max_sites }} sitios por comparación.</p>
+          {% set cq = credit_quotes() %}
+          <p class="hint">Costo: cada sitio <strong>nuevo</strong> se analiza completo y consume <strong>{{ cq.compare_new }} créditos</strong>;
+            los sitios ya analizados no consumen.{% if not cq.enforced %} Fase de prueba: por ahora no se descuenta del saldo.{% endif %}</p>
+        </div>
+        <div class="panel-foot">
+          <button class="btn btn-block" type="submit">{{ ui.icon("compare", "icon-sm") }} Comparar</button>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-body small">
+          <h2 class="eyebrow" style="margin-bottom: 8px;">Qué verás</h2>
+          <ul class="bullets">
+            <li>Puntuación técnica y personalizada de cada sitio.</li>
+            <li>Hallazgos por severidad y por aspecto (cabeceras, cookies, cifrado, rastreadores…).</li>
+            <li>Problemas que comparten los sitios y los exclusivos de cada uno.</li>
+            <li>Avisos cuando los análisis no son comparables (distinto tipo, fecha o módulos).</li>
+          </ul>
+        </div>
+      </section>
+    </aside>
+  </div>
+</form>
+{% endautoescape %}{% endblock %}

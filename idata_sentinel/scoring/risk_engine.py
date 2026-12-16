@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from idata_sentinel.core.engine import SECURITY, VISIBILITY  # noqa: F401 — reexport
+
 _WEIGHTS_PATH = Path(__file__).resolve().parent / "weights.yaml"
 
 
@@ -49,11 +51,63 @@ def _finding_weight(finding: dict, weights: dict) -> float:
     return severity_weight * likelihood_mult
 
 
+def _actionable(findings: list[dict]) -> list[dict]:
+    """Hallazgos que penalizan: accionables **y** efectivamente medidos.
+
+    Un resultado `unverified` no afirma nada sobre el objetivo (ver
+    `check_base.CheckResult.is_measured`), así que no puede bajar la nota: un
+    intersticial anti-bot o un timeout de DNS no son problemas del cliente.
+    """
+    return [
+        f
+        for f in findings
+        if f["status"] in ("fail", "warning") and f.get("confidence") != "unverified"
+    ]
+
+
+def _severity_cap(actionable: list[dict], weights: dict) -> int:
+    caps = weights.get("severity_caps") or {}
+    present = {f["severity"] for f in actionable}
+    applicable = [cap for severity, cap in caps.items() if severity in present]
+    return min(applicable, default=100)
+
+
 def _score_from_findings(findings: list[dict], weights: dict) -> int:
-    if not findings:
+    actionable = _actionable(findings)
+    if not actionable:
         return 100
-    penalty = sum(_finding_weight(f, weights) for f in findings if f["status"] in ("fail", "warning"))
-    return max(0, round(100 - penalty))
+
+    decay = weights.get("accumulation_decay", 1.0)
+
+    # El retorno decreciente se cuenta por separado dentro de cada severidad (ver
+    # `weights.yaml`): con una única cuenta global la cola larga se evaporaba y
+    # "faltan las ocho cabeceras" puntuaba casi igual que "falta una".
+    by_severity: dict[str, list[float]] = {}
+    for finding in actionable:
+        by_severity.setdefault(finding["severity"], []).append(_finding_weight(finding, weights))
+
+    penalty = sum(
+        weight * (decay**position)
+        for group in by_severity.values()
+        for position, weight in enumerate(sorted(group, reverse=True))
+    )
+
+    score = max(0, round(100 - penalty))
+    return min(score, _severity_cap(actionable, weights))
+
+
+def modules_for_domain(scan_result: dict, domain: str) -> dict[str, list[dict]]:
+    """Hallazgos de un eje de puntuación, con retrocompatibilidad.
+
+    Un escaneo guardado antes de que existieran los ejes no trae
+    `modules_by_domain`: todo lo que contiene es de seguridad, que era el único
+    eje que había. Devolverlo tal cual mantiene idéntica la nota de todo el
+    histórico ya almacenado, que es lo que se consulta desde la app web.
+    """
+    by_domain = scan_result.get("modules_by_domain")
+    if by_domain is None:
+        return scan_result.get("modules", {}) if domain == SECURITY else {}
+    return by_domain.get(domain, {})
 
 
 def calculate(results_by_module: dict[str, list[dict]]) -> RiskScore:

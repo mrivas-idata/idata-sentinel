@@ -1,0 +1,33 @@
+{% extends "base.html.jinja2" %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}{% autoescape true %}Eliminar {{ host }} — IDATA Sentinel{% endautoescape %}{% endblock %}
+{% block crumbs %}{% autoescape true %}<li><a href="/">Panel principal</a></li><li><a href="/objetivo?target={{ target | urlencode }}">{{ host }}</a></li><li aria-current="page">Eliminar</li>{% endautoescape %}{% endblock %}
+
+{#- Confirmación para navegadores sin JavaScript; con JavaScript se usa el modal. -#}
+{% block content %}{% autoescape true %}
+<section class="panel status-card" aria-labelledby="h-eliminar">
+  <div class="modal-head" data-tone="critical">{{ ui.icon("trash") }}<h1 id="h-eliminar" style="font-size: 18px;">¿Eliminar este objetivo?</h1></div>
+  <div class="modal-body">
+    {% if already %}
+      <p>El objetivo «<strong>{{ host }}</strong>» ya está eliminado del panel.</p>
+    {% else %}
+      <p>Estás a punto de eliminar el objetivo «<strong>{{ host }}</strong>» del panel.</p>
+      <p class="url-line" style="margin-top: 0;">{{ target }}</p>
+      <div class="alert alert-compact" data-tone="neutral">{{ ui.icon("info") }}
+        <div>Sus análisis, hallazgos, evidencias e historial <strong>no se borran</strong>: quedan guardados y podrás
+          restaurarlo desde «Objetivos eliminados» en el panel principal.</div></div>
+      {% if monitor and monitor.active %}
+        <div class="alert alert-compact" data-tone="warn">{{ ui.icon("alert") }}
+          <div>Tiene un monitoreo programado activo. Quítalo primero con <code>idata-sentinel monitor remove</code>; mientras esté activo no se puede eliminar.</div></div>
+      {% endif %}
+      <p class="small muted">¿Deseas continuar?</p>
+    {% endif %}
+  </div>
+  <form method="post" action="/objetivo/eliminar" class="modal-foot" data-submit-once>
+    <input type="hidden" name="target" value="{{ target }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <a class="btn btn-ghost" href="/objetivo?target={{ target | urlencode }}">Cancelar</a>
+    {% if not already %}<button type="submit" class="btn btn-danger">{{ ui.icon("trash", "icon-sm") }} Eliminar objetivo</button>{% endif %}
+  </form>
+</section>
+{% endautoescape %}{% endblock %}
