@@ -194,6 +194,43 @@ def test_unverified_hosts_are_computed_from_one_listing(app, beto, monkeypatch):
     assert domains.is_verified(beto.id, "api.ejemplo.cl") and not domains.is_verified(beto.id, "otro.cl")
 
 
+# -- Auditoría: siempre exige dominio verificado, aunque las restricciones estén apagadas --
+
+def test_audit_requires_a_verified_domain_even_with_restrictions_off(app, ana, beto, _no_real_scans):
+    credits = app.state.credits
+    credits.set_switch("tier_restrictions_enforced", False)
+    assert not credits.restrictions_enforced()
+    client = _client(app, beto)
+    token = csrf_of(client, "/nuevo")
+    form = {"csrf_token": token, "target": "https://sitio-beto.cl", "mode": "audit",
+            "authorized_by": "Beto", "contract": "OC-1", "i_have_authorization": "1"}
+    r = client.post("/escanear", data=form)
+    assert r.status_code == 400 and "verificar la propiedad" in r.text
+    assert not _no_real_scans
+    # Con el dominio verificado por la misma cuenta, sí se lanza.
+    v = app.state.domains.request(beto.id, "sitio-beto.cl")
+    app.state.domains.record_check(beto.id, v["id"], ok=True, method="dns", message="ok")
+    assert client.post("/escanear", data=form).status_code == 303
+    # La administración sigue exenta.
+    admin = _client(app, ana)
+    form_admin = dict(form, csrf_token=csrf_of(admin, "/nuevo"), target="https://otro-sitio.cl")
+    assert admin.post("/escanear", data=form_admin).status_code == 303
+
+
+# -- Cambio de rol: al quitar la administración se recupera el nivel anterior ----------
+
+def test_demoting_an_admin_restores_its_previous_premium_tier(app, ana, beto):
+    credits = app.state.credits
+    premium = credits.plan_by_code("premium")["id"]
+    credits.set_user_plan(beto.id, premium, actor_id=ana.id, reason="Prueba")
+    client = _client(app, ana)
+    token = csrf_of(client, "/admin/usuarios")
+    assert client.post(f"/admin/usuarios/{beto.id}/rol", data={"csrf_token": token, "rol": "admin"}).status_code == 303
+    assert client.post(f"/admin/usuarios/{beto.id}/rol", data={"csrf_token": token, "rol": "user"}).status_code == 303
+    assert app.state.accounts.get_user(beto.id).role == "user"
+    assert credits.summary(beto.id)["plan_id"] == premium
+
+
 # -- Retención acotada a la cuenta (tablas comunes en PostgreSQL) ---------------------
 
 def test_retention_never_deletes_another_accounts_scans(app, store, ana, beto):

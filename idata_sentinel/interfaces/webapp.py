@@ -498,8 +498,9 @@ def create_app(
 
     def audit_domain_problem(user: User, target: str, allowed_domains: str) -> str | None:
         """Auditoría autorizada: el sitio y todo el alcance declarado deben estar
-        verificados por esta misma cuenta. Se exige junto con las restricciones por nivel."""
-        if not app.state.credits.restrictions_enforced() or user.is_admin:
+        verificados por esta misma cuenta. Se exige SIEMPRE (aunque las restricciones por
+        nivel estén apagadas): auditar un sitio ajeno no puede depender de un interruptor."""
+        if user.is_admin:
             return None
         hosts = {_host_of(target).split(":")[0]} | {
             d.strip().lower() for d in allowed_domains.replace("\n", ",").split(",") if d.strip()}
@@ -1062,8 +1063,8 @@ def create_app(
             ("Reanálisis completo de un sitio ya analizado",
              q(mode="passive", modules=list(SCAN_MODULES), rescan=True).total),
             ("Comparar: cada sitio nuevo", q(mode="passive", modules=list(SCAN_MODULES)).total),
-            ("Comparar: cada sitio ya analizado", credits.costs()["op:compare_saved_site"]["cost"]),
-            ("Informe (ver, imprimir o PDF)", credits.costs()["op:report_pdf"]["cost"]),
+            # «Comparar un sitio ya analizado» e «Informe» no se cobran hoy: no se listan para
+            # que la tabla no anuncie un precio que nunca se descuenta.
         ]
         kinds = {"scan": "Análisis", "rescan": "Reanálisis", "compare": "Comparación", "monitor": "Monitoreo"}
         outcomes = {"done": "Completado", "error": "Falló", "cancelled": "Interrumpido"}
@@ -1169,6 +1170,18 @@ def create_app(
         credits = app.state.credits
         accounts.set_role(target.id, rol)
         plan_id = credits.role_plans().get(rol)
+        if rol == "user":
+            # Al quitar la administración se recupera el nivel que tenía antes (p. ej. Premium),
+            # no el nivel por defecto: el cambio de rol no debe rebajar a nadie en silencio.
+            # El historial guarda los nombres de los niveles.
+            by_name = {p["name"]: p for p in credits.plans()}
+            for change in credits.tier_changes(target.id, limit=50):
+                was = by_name.get(change.get("from_plan"))
+                now_plan = by_name.get(change.get("to_plan"))
+                if now_plan and now_plan["refill_mode"] == "unlimited":
+                    if was and was["refill_mode"] != "unlimited":
+                        plan_id = was["id"]
+                    break
         try:
             if plan_id is not None:
                 credits.set_user_plan(target.id, plan_id, actor_id=me.id,

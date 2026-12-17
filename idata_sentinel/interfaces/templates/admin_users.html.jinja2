@@ -38,10 +38,10 @@
         <td><span class="u-email">{{ u.email }}</span>{% if u.is_self %} <span class="muted small">(tú)</span>{% endif %}
           {% if u.name %}<span class="u-name">{{ u.name }}</span>{% endif %}
           <span class="u-name">Creada {{ u.created_human }} · Último ingreso: {{ u.last_login_human }}</span></td>
-        <td>{% if u.role == "admin" %}<span class="tag tag-ok">Administrador</span>{% else %}<span class="tag">{{ u.credit.plan if u.credit else "Usuario" }}</span>{% endif %}</td>
-        <td>{{ {"active": "Activa", "pending": "Pendiente", "disabled": "Desactivada"}[u.status] }}</td>
-        <td class="num">{% if not u.credit %}—{% elif u.credit.unlimited %}∞{% else %}<strong>{{ u.credit.balance }}</strong><span class="muted small"> / {{ u.credit.cap }}</span>{% endif %}</td>
-        <td>
+        <td data-label="Tipo de cuenta">{% if u.role == "admin" %}<span class="tag tag-ok">Administrador</span>{% else %}<span class="tag">{{ u.credit.plan if u.credit else "Usuario" }}</span>{% endif %}</td>
+        <td data-label="Estado">{{ {"active": "Activa", "pending": "Pendiente", "disabled": "Desactivada"}[u.status] }}</td>
+        <td class="num" data-label="Créditos">{% if not u.credit %}—{% elif u.credit.unlimited %}∞{% else %}<strong>{{ u.credit.balance }}</strong><span class="muted small"> / {{ u.credit.cap }}</span>{% endif %}</td>
+        <td class="u-actions-cell">
           <div class="u-actions">
           {% if not u.is_self %}
             <form method="post" action="/admin/usuarios/{{ u.id }}/estado" data-submit-once>
