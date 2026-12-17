@@ -307,8 +307,11 @@ button { font: inherit; }
 @media (max-width: 1023px) {
   .sidebar, .sb-collapsed .sidebar {
     position: fixed; inset: 0 auto 0 0; width: min(300px, 86vw); height: 100%; z-index: 90;
-    transform: translateX(-100%); transition: transform .2s ease; box-shadow: var(--shadow-2);
+    transform: translateX(-100%); transition: transform .2s ease, visibility .2s; box-shadow: var(--shadow-2);
+    /* Cerrado no solo se desplaza fuera de la pantalla: tampoco recibe el foco del teclado ni lo lee un lector de pantalla. */
+    visibility: hidden;
   }
+  body.nav-open .sidebar { visibility: visible; }
   .sb-collapsed .sidebar .side-text, .sb-collapsed .sidebar .seal-text { display: revert; }
   .sb-collapsed .sidebar .seal-text { display: flex; }
   .sb-collapsed .sidebar-head { justify-content: space-between; padding: 0 14px; }
@@ -597,7 +600,9 @@ dialog.modal::backdrop { background: var(--overlay); }
    10. Tablas y listas
    =================================================================== */
 
-.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+/* position: relative: los textos .sr-only (absolutos) de las celdas quedan recortados por el
+   contenedor con desplazamiento y no ensanchan la página en móvil. */
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; position: relative; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 11px 16px; border-bottom: 1px solid var(--border); font-size: 13.5px; vertical-align: middle; }
 thead th { color: var(--text-3); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; background: var(--surface-2); white-space: nowrap; }
@@ -809,6 +814,12 @@ html:not(.js) .no-js-label { display: block; padding: 14px 18px 0; font-weight: 
 .form-error { margin-top: 12px; color: var(--c-critical); font-size: 13px; font-weight: 650; }
 .form-error:empty { display: none; }
 @media (max-width: 860px) { .auth { grid-template-columns: minmax(0, 1fr); } .auth-brand { border-right: 0; border-bottom: 1px solid var(--border); } .auth-points { display: none; } }
+/* Móvil: la franja de marca ocupaba media pantalla vacía y el formulario quedaba bajo el pliegue. */
+@media (max-width: 860px) {
+  .auth { grid-template-rows: auto 1fr; }
+  .auth-brand { justify-content: flex-start; gap: 18px; }
+  .auth .auth-form { align-content: start; padding-top: 32px; }
+}
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
@@ -1359,6 +1370,22 @@ img { max-width: 100%; height: auto; }
   .topbar-crumbs li:not(:first-child):not(:last-child) { display: none; }
 }
 .topbar-crumbs li:last-child { min-width: 90px; }
+/* Teléfonos estrechos (360 px): con dos acciones en el encabezado, el menú de apariencia quedaba fuera de la pantalla. */
+@media (max-width: 420px) {
+  .topbar { gap: 6px; padding: 0 10px; }
+  .topbar-crumbs { min-width: 0; }
+  .topbar-actions { gap: 4px; }
+  .topbar-actions:not(:empty) + .menu { margin-left: 0; padding-left: 6px; }
+  .topbar-crumbs li:last-child { min-width: 0; }
+}
+/* Con cuatro o más acciones (página de resultados) no queda espacio para la ubicación en un teléfono:
+   el título visible quedaba tapado por los botones. Se oculta solo a la vista (el <h1> de la página
+   ya muestra el nombre) y sigue disponible para lectores de pantalla. */
+@media (max-width: 520px) {
+  .topbar:has(.topbar-actions > :nth-child(4)) .topbar-crumbs ol {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap;
+  }
+}
 /* Tarjetas de análisis: 3 columnas iguales; en 2 columnas, la tercera ocupa el ancho completo (sin tarjeta huérfana). */
 .insight-grid { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
 .insight-grid:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1565,7 +1592,7 @@ body { overflow-x: clip; }
 .vt-facts dd { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .vt-changes { display: grid; gap: var(--space-3); padding-top: var(--space-4); border-top: 1px dashed var(--border); }
 
-.hist-tabpanel { padding: var(--card-pad); display: grid; gap: var(--space-5); }
+.hist-tabpanel { padding: var(--card-pad); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
 .hist-tabpanel > .table-wrap { margin: 0 calc(var(--card-pad) * -1); }
 .hist-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px 20px; flex-wrap: wrap; }
 .insp-table td, .insp-table th { padding: 12px 14px; vertical-align: middle; }
@@ -1573,6 +1600,9 @@ body { overflow-x: clip; }
 .insp-table input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
 .insp-count { display: inline-block; min-width: 2ch; font-weight: 700; margin-right: 8px; }
 .insp-table .sevbar-sm { width: 90px; }
+/* «Versión 1» no se parte en dos líneas y el modo va debajo (antes quedaba en una columna de una palabra por línea). */
+.insp-table .c-ver .cell-main { white-space: nowrap; }
+.insp-table .c-ver .cell-sub { display: block; min-width: 12ch; }
 .track-table tr.track-detail > td { background: var(--surface-2); padding: var(--space-4) var(--card-pad); }
 .track-detail td > * + * { margin-top: var(--space-3); }
 .track-evidence > summary { cursor: pointer; font-weight: 650; font-size: 13.5px; }
@@ -1788,7 +1818,7 @@ details.change-group > summary { cursor: pointer; list-style: revert; }
 
 /* 22. Mi cuenta: dos tarjetas lado a lado, con el mismo relleno que el resto del sitio. */
 .account-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: var(--card-gap, 16px); align-items: start; }
-.account-grid > .panel { padding: var(--card-pad, 18px); margin-top: 0; }
+.account-grid > .panel { padding: var(--card-pad, 18px); margin-top: 0; min-width: 0; }
 .account-grid .section-title { font-size: var(--fs-md); font-weight: 700; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
 .account-grid .kv { font-size: 14px; gap: 10px 18px; }
 .account-grid .field label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 6px; }
@@ -1800,6 +1830,10 @@ details.change-group > summary { cursor: pointer; list-style: revert; }
 /* 24. Créditos (administración y Mi cuenta) */
 .cr-block { margin-top: var(--space-6, 28px); }
 .cr-block > .section-title { margin-bottom: 10px; }
+/* Verificación de dominios: tarjetas con relleno (el título y el formulario tocaban el borde) y campo que crece. */
+.panel.cr-block { padding: var(--card-pad, 18px); }
+.panel.cr-block .cr-roles input[type="text"] { flex: 1 1 200px; min-width: 0; }
+.panel.cr-block .url-line { overflow-wrap: anywhere; }
 .cr-block > .hint { margin: -4px 0 12px; max-width: 90ch; }
 .cr-table td { vertical-align: top; }
 .cr-inline { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -1820,6 +1854,7 @@ details.change-group > summary { cursor: pointer; list-style: revert; }
 .cr-roles select, .cr-roles input { width: auto; min-width: 150px; }
 .cr-table input[type="text"] { width: 100%; min-width: 120px; }
 .cr-block .table td, .cr-account .table td { word-break: normal; overflow-wrap: normal; }
+.cr-account .table td.num { white-space: nowrap; }   /* «3 créditos» en una sola línea */
 .cr-table td:first-child { min-width: 190px; overflow-wrap: anywhere; }
 .cr-plan { margin-bottom: 14px; }
 .cr-plan-title { font-size: 15px; margin: 0 0 10px; }
@@ -1874,6 +1909,11 @@ details.change-group > summary { cursor: pointer; list-style: revert; }
 .cr-form-title { margin: 0 0 2px; font-size: 14px; font-weight: 700; }
 .cr-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 @media (max-width: 1100px) { .cr-acc-head { grid-template-columns: minmax(0, 1fr) auto; } .cr-acc-next { grid-column: 1 / -1; } }
+/* Teléfonos: una sola columna; antes «Gestionar» quedaba fuera de la tarjeta y el correo se cortaba a 8 letras. */
+@media (max-width: 600px) {
+  .cr-acc-head { grid-template-columns: minmax(0, 1fr); }
+  .cr-acc-actions { justify-content: flex-start; flex-wrap: wrap; }
+}
 
 .cr-plans { display: grid; gap: 10px; }
 .cr-plan { padding: 0; margin: 0; }
@@ -1933,7 +1973,7 @@ html:not(.js) .cr-manage-grid[hidden] { display: grid !important; }
 .cr-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; padding: 14px 18px; margin-bottom: 4px; }
 .cr-switch { display: flex; gap: 10px; align-items: flex-start; flex: 1 1 320px; cursor: pointer; }
 .cr-switch input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--accent); flex: 0 0 auto; }
-.cr-switch small { display: block; color: var(--text-2); font-size: 12.5px; margin-top: 2px; }
+.cr-switch small { display: block; color: var(--text-2); font-size: 12.5px; margin-top: 2px; font-weight: 400; }
 /* 31. Contador de cuentas pendientes en el menú */
 .side-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center;
   font-size: 11.5px; font-weight: 800; color: #fff; background: var(--critical, #dc2626); }

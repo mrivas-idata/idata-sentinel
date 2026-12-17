@@ -56,10 +56,12 @@ var r=document.documentElement;r.setAttribute("data-theme",t);r.setAttribute("da
         </div>
         <div class="side-targets">
           {% for t in targets %}
-          <a class="side-link side-target" href="/objetivo?target={{ t.target | urlencode }}" data-tip="{{ t.short }}{% if t.grade %} · Nota {{ t.grade }}{% endif %}"
+          {#- Nombre completo: el corte lo hace el CSS con «…» (t.short venía cortado a 26 letras sin indicarlo). -#}
+          {% set host = t.target.replace("https://", "").replace("http://", "").rstrip("/") %}
+          <a class="side-link side-target" href="/objetivo?target={{ t.target | urlencode }}" data-tip="{{ host }}{% if t.grade %} · Nota {{ t.grade }}{% endif %}"
              {% if active_target == t.target %}aria-current="page"{% endif %}>
             <span class="grade-dot" data-tone="{{ ui.GRADE_TONE.get(t.grade, 'neutral') }}" aria-hidden="true">{{ t.grade or "–" }}</span>
-            <span class="side-text truncate">{{ t.short }}</span>
+            <span class="side-text truncate" title="{{ host }}">{{ host }}</span>
             {% if t.grade %}<span class="sr-only">, nota {{ t.grade }}</span>{% endif %}
           </a>
           {% else %}

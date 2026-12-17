@@ -90,15 +90,15 @@
   <div class="account-grid cr-account-grid">
     <section class="panel" aria-labelledby="h-precios">
       <h3 class="section-title" id="h-precios">Costo de cada operación</h3>
-      <table class="table">
+      <div class="table-wrap"><table class="table">
         <caption class="sr-only">Costo en créditos</caption>
         <tbody>{% for label, cost in credit_prices %}<tr><td>{{ label }}</td><td class="num"><strong>{{ cost }}</strong> {{ "crédito" if cost == 1 else "créditos" }}</td></tr>{% endfor %}</tbody>
-      </table>
+      </table></div>
       <p class="hint">Antes de iniciar un análisis verás cuánto consumirá. Si un análisis falla o se interrumpe, no se cobra.</p>
     </section>
     <section class="panel" aria-labelledby="h-actividad">
       <h3 class="section-title" id="h-actividad">Historial de operaciones</h3>
-      <table class="table">
+      <div class="table-wrap"><table class="table">
         <caption class="sr-only">Tus últimas operaciones</caption>
         <thead><tr><th scope="col">Fecha</th><th scope="col">Operación</th><th scope="col">Resultado</th><th scope="col" class="num">Créditos</th></tr></thead>
         <tbody>
@@ -108,14 +108,14 @@
           <tr><td colspan="4" class="muted">Aún no hay operaciones registradas.</td></tr>
         {% endfor %}
         </tbody>
-      </table>
+      </table></div>
       {% if credit_moves %}
       <h4 class="small" style="margin-top: 14px;">Movimientos de saldo</h4>
-      <table class="table">
+      <div class="table-wrap"><table class="table">
         <caption class="sr-only">Movimientos de tu saldo</caption>
         <tbody>{% for m in credit_moves %}<tr><td>{{ m.at_human }}</td><td>{{ m.kind_label }}</td>
           <td class="num">{{ "%+d"|format(m.delta) if m.delta else "0" }}</td><td class="num muted">saldo {{ m.balance_after }}</td></tr>{% endfor %}</tbody>
-      </table>
+      </table></div>
       {% endif %}
     </section>
   </div>

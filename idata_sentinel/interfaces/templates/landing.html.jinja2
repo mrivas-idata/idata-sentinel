@@ -30,6 +30,7 @@
       <a href="#caracteristicas" data-spy="caracteristicas">Características</a>
       <a href="#como-funciona" data-spy="como-funciona">Cómo funciona</a>
       <a href="#beneficios" data-spy="beneficios">Beneficios</a>
+      <a href="#preguntas" data-spy="preguntas">Preguntas</a>
       <a href="#contacto" data-spy="contacto">Contacto</a>
       <a href="/ingresar" class="l-btn l-btn-primary l-menu-cta">Ingresar a la plataforma</a>
     </nav>
@@ -317,6 +318,51 @@
   </div>
 </section>
 
+<!-- Preguntas frecuentes -->
+<section class="l-section l-alt" id="preguntas" data-light>
+  <div class="l-wrap l-faq-wrap">
+    <div class="l-head reveal">
+      <p class="l-kicker">Preguntas frecuentes</p>
+      <h2>Lo que conviene saber antes de empezar</h2>
+      <p>¿Tienes otra duda? Al ingresar con tu cuenta tienes el <a href="/ayuda">Centro de ayuda</a>{% if branding.company_url %} o escríbele a <a href="{{ branding.company_url }}" target="_blank" rel="noopener">{{ branding.company_name }}<span class="sr"> (se abre en otra pestaña)</span></a>{% endif %}.</p>
+    </div>
+    <div class="l-faq reveal">
+      <details class="l-faq-item">
+        <summary>¿Puedo analizar cualquier sitio web? <span class="l-faq-ico" aria-hidden="true"></span></summary>
+        <div class="l-faq-body"><p>Solo sitios propios o para los que tengas autorización expresa de su titular. El análisis estándar es pasivo: observa lo que el sitio muestra públicamente. La auditoría autorizada, que revisa con más profundidad, exige declarar esa autorización y verificar que el dominio es tuyo. Analizar sin autorización puede tener consecuencias legales, incluidas las de la Ley 21.459.</p></div>
+      </details>
+      <details class="l-faq-item">
+        <summary>¿Sentinel modifica o daña mi sitio? <span class="l-faq-ico" aria-hidden="true"></span></summary>
+        <div class="l-faq-body"><p>No. Sentinel no cambia nada en tu sitio: lo revisa desde el exterior, como lo haría un visitante, y limita la velocidad de sus consultas para no sobrecargarlo.</p></div>
+      </details>
+      <details class="l-faq-item">
+        <summary>¿Qué necesito para empezar? <span class="l-faq-ico" aria-hidden="true"></span></summary>
+        <div class="l-faq-body"><p>Una cuenta{% if registration == "aprobacion" %}, que la administración de {{ branding.company_name }} debe aprobar,{% endif %} y la dirección del sitio que quieres revisar. No hay que instalar nada en tu sitio ni en tu equipo.</p></div>
+      </details>
+      <details class="l-faq-item">
+        <summary>¿Cuánto demora un análisis? <span class="l-faq-ico" aria-hidden="true"></span></summary>
+        <div class="l-faq-body"><p>Por lo general, uno o dos minutos. Depende del tamaño del sitio, de los módulos elegidos y de qué tan rápido responde. Puedes seguir el avance en pantalla.</p></div>
+      </details>
+      <details class="l-faq-item">
+        <summary>¿Qué son los créditos? <span class="l-faq-ico" aria-hidden="true"></span></summary>
+        <div class="l-faq-body"><p>Cada análisis descuenta créditos según su tipo y los módulos elegidos. Antes de iniciarlo ves cuánto costará. Si el análisis falla o se interrumpe, los créditos se devuelven. Tu saldo se renueva según el nivel de tu cuenta.</p></div>
+      </details>
+      <details class="l-faq-item">
+        <summary>¿Mis resultados están protegidos? <span class="l-faq-ico" aria-hidden="true"></span></summary>
+        <div class="l-faq-body"><p>Sí. Los hallazgos se guardan cifrados y cada cuenta ve solo sus propios sitios y análisis. Ni siquiera la administración de la plataforma puede ver los análisis de otras cuentas desde Sentinel.</p></div>
+      </details>
+      <details class="l-faq-item">
+        <summary>¿Reemplaza una auditoría o certifica que cumplo la Ley 21.719? <span class="l-faq-ico" aria-hidden="true"></span></summary>
+        <div class="l-faq-body"><p>No. Sentinel entrega un diagnóstico técnico que orienta y prioriza, pero no es una auditoría profesional exhaustiva, ni una certificación de seguridad, ni una garantía de cumplimiento normativo. Para gestionar el cumplimiento dentro de tu organización está <a href="https://idataseguro.cl/" target="_blank" rel="noopener">iDataSeguro<span class="sr"> (se abre en otra pestaña)</span></a>.</p></div>
+      </details>
+      <details class="l-faq-item">
+        <summary>¿Puedo ver cómo evoluciona mi sitio? <span class="l-faq-ico" aria-hidden="true"></span></summary>
+        <div class="l-faq-body"><p>Sí. Cada análisis guardado queda en el historial del sitio: puedes comparar versiones, ver qué se corrigió y qué sigue pendiente, comparar varios sitios entre sí y descargar informes en PDF.</p></div>
+      </details>
+    </div>
+  </div>
+</section>
+
 <!-- Ecosistema IDATA -->
 <section class="l-section l-eco-sec" id="ecosistema" data-light>
   <div class="l-wrap">
@@ -390,7 +436,7 @@
       <a href="/ingresar" class="l-btn l-btn-primary l-foot-cta">Ingresar a Sentinel <span class="l-arrow">{{ ui.icon("arrow", "icon-sm") }}</span></a>
     </div>
     <nav class="reveal" aria-labelledby="f-nav">
-      <h4 id="f-nav">Navegación</h4>
+      <h2 id="f-nav">Navegación</h2>
       <ul>
         <li><a href="#que-es">Qué es Sentinel</a></li>
         <li><a href="#demo">Demostración</a></li>
@@ -398,18 +444,19 @@
         <li><a href="#como-funciona">Cómo funciona</a></li>
         <li><a href="#transparencia">Alcance y límites</a></li>
         <li><a href="#beneficios">Beneficios</a></li>
+        <li><a href="#preguntas">Preguntas frecuentes</a></li>
       </ul>
     </nav>
     <nav class="reveal" aria-labelledby="f-plat">
-      <h4 id="f-plat">Plataforma</h4>
+      <h2 id="f-plat">Plataforma</h2>
       <ul>
         <li><a href="/ingresar">Ingresar</a></li>
         {% if registration != "cerrado" %}<li><a href="/registro">Crear cuenta</a></li>{% endif %}
-        <li><a href="/ayuda">Centro de ayuda</a></li>
+        <li><a href="/ayuda">Centro de ayuda (con cuenta)</a></li>
       </ul>
     </nav>
     <div class="reveal">
-      <h4>Contacto</h4>
+      <h2>Contacto</h2>
       <ul>
         {% if branding.company_url %}<li><a href="{{ branding.company_url }}" target="_blank" rel="noopener">{{ branding.company_url | replace("https://", "") }} <span aria-hidden="true">↗</span><span class="sr"> (se abre en otra pestaña)</span></a></li>{% endif %}
         <li><a href="#contacto">Solicitar información</a></li>

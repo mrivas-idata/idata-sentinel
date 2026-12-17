@@ -217,6 +217,8 @@ de en un worker aparte.
 |---|---|---|
 | `IDATA_SENTINEL_HTTPS` | Sí | `1` cuando la app se sirve tras HTTPS (Railway lo hace). Activa cookies `Secure` y HSTS; sin ella la app se niega a escuchar fuera de `localhost` |
 | `IDATA_SENTINEL_REGISTRO` | No | `aprobacion` (predeterminado: las cuentas nuevas esperan activación), `abierto` o `cerrado` |
+| `IDATA_SENTINEL_PROXY_CONFIABLE` | No | IPs o redes (separadas por coma, o `*`) del proxy delante de la app. Solo con ella se usa la IP real de `X-Forwarded-For` para los límites de intentos; sin ella todas las peticiones tras un proxy comparten su IP. No la uses si la app recibe tráfico directo: la cabecera se puede falsificar |
+| `IDATA_SENTINEL_URL_PUBLICA` | No | Dirección pública (p. ej. `https://sentinel.ejemplo.cl`) para los enlaces de los correos a la administración y de restablecimiento. Sin ella, el correo indica la ruta sin enlace (nunca se usa la cabecera `Host` de quien se registra) |
 | `IDATA_SENTINEL_ENCRYPTION_KEY` | Sí | Cifra los hallazgos en reposo. Generar con `idata-sentinel keygen` |
 | `IDATA_SENTINEL_DB` | No | Ya viene en `/data/sentinel.db` desde el Dockerfile |
 | `PORT` | No | La inyecta Railway |

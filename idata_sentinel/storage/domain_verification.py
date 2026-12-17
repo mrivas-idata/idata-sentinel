@@ -86,5 +86,15 @@ class DomainVerifications:
 
     def is_verified(self, user_id: int, host: str) -> bool:
         """¿La cuenta tiene una verificación vigente que cubra este nombre?"""
-        host = (host or "").rstrip(".").lower()
-        return any(v["valid"] and covers(v["domain"], v["method"] or "", host) for v in self.list(user_id))
+        return not self.unverified(user_id, [host])
+
+    def unverified(self, user_id: int, hosts) -> list[str]:
+        """Nombres de `hosts` que la cuenta NO tiene verificados. Una sola consulta,
+        aunque se pidan muchos nombres (el alcance lo escribe la persona)."""
+        valid = [v for v in self.list(user_id) if v["valid"]]
+        missing = []
+        for raw in hosts:
+            host = (raw or "").rstrip(".").lower()
+            if host and host not in missing and not any(covers(v["domain"], v["method"] or "", host) for v in valid):
+                missing.append(host)
+        return missing

@@ -36,6 +36,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.background import BackgroundTask
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from idata_sentinel.core.authorization import AuthorizationRequest
 from idata_sentinel.core.engine import Engine, ScanRequest
@@ -90,6 +91,8 @@ PRE_CSRF_COOKIE = "idata_formulario"
 HTTPS_ENV = "IDATA_SENTINEL_HTTPS"
 SETUP_KEY_FILENAME = "CLAVE-CONFIGURACION-INICIAL.txt"
 REGISTRATION_ENV = "IDATA_SENTINEL_REGISTRO"   # aprobacion (predeterminado) | abierto | cerrado
+#: Dirección pública de la plataforma (p. ej. https://sentinel.ejemplo.cl) para los enlaces de los correos.
+PUBLIC_URL_ENV = "IDATA_SENTINEL_URL_PUBLICA"
 
 #: Límites contra abuso (por cuenta y del servidor completo).
 MAX_RUNNING_PER_USER = 2
@@ -218,7 +221,8 @@ def _resolve_modules(raw: str) -> list[str] | None:
     raw = (raw or "").strip().lower()
     if not raw or raw == "all":
         return None
-    return [_MODULE_ALIASES.get(n.strip(), n.strip()) for n in raw.split(",") if n.strip()]
+    # Sin repetidos (conservando el orden): «x,x» se cobra una vez y debe ejecutarse una vez.
+    return list(dict.fromkeys(_MODULE_ALIASES.get(n.strip(), n.strip()) for n in raw.split(",") if n.strip()))
 
 
 def _short_host(target: str) -> str:
@@ -499,7 +503,7 @@ def create_app(
             return None
         hosts = {_host_of(target).split(":")[0]} | {
             d.strip().lower() for d in allowed_domains.replace("\n", ",").split(",") if d.strip()}
-        missing = sorted(h for h in hosts if h and not app.state.domains.is_verified(user.id, h))
+        missing = sorted(app.state.domains.unverified(user.id, hosts))
         if missing:
             return ("Para una auditoría autorizada debes verificar la propiedad de: " + ", ".join(missing[:5]) +
                     ". Hazlo en «Verificar dominio» (Mi cuenta).")
@@ -572,7 +576,12 @@ def create_app(
         if not recipients:
             return
         pending = user.status == "pending"
-        link = base_url.rstrip("/") + "/admin/usuarios"
+        # La dirección del enlace NO sale de la petición: la cabecera Host la decide
+        # quien se registra, y podría poner un sitio falso en el correo a la administración.
+        del base_url
+        public = os.environ.get(PUBLIC_URL_ENV, "").strip().rstrip("/")
+        link = (public + "/admin/usuarios" if public.startswith(("https://", "http://"))
+                else "Administración → Usuarios (/admin/usuarios) en IDATA Sentinel")
         message = EmailMessage()
         message["Subject"] = ("IDATA Sentinel — Nueva cuenta esperando aprobación" if pending
                               else "IDATA Sentinel — Nueva cuenta registrada")
@@ -671,14 +680,27 @@ def create_app(
         if session is None:
             if request.url.path.startswith("/api/"):
                 raise HTTPException(status_code=401, detail="Inicia sesión para continuar.")
+            # Había una cookie de sesión pero ya no vale (vencida o cerrada): se avisa y se borra.
+            expired = bool(request.cookies.get(SESSION_COOKIE))
+            headers = {"Set-Cookie": _expired_cookie_header(request)} if expired else {}
+            if request.method not in ("GET", "HEAD"):
+                # 303 y no 307: un 307 haría que el navegador reenviara el formulario
+                # (con sus campos) a /ingresar, que lo rechazaría como «verificación fallida».
+                raise HTTPException(status_code=303, headers={"Location": "/ingresar?aviso=vencida", **headers})
             target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
-            location = "/ingresar" + (f"?siguiente={quote(target, safe='')}" if request.method == "GET"
-                                      and target != "/" else "")
-            raise HTTPException(status_code=307, headers={"Location": location})
+            params = (["aviso=vencida"] if expired else []) + (
+                [f"siguiente={quote(target, safe='')}"] if target != "/" else [])
+            location = "/ingresar" + ("?" + "&".join(params) if params else "")
+            raise HTTPException(status_code=307, headers={"Location": location, **headers})
         request.state.user = session.user
         request.state.session = session
         _CURRENT_USER.set(session.user)
         _CURRENT_STORE.set(store_for(session.user))
+
+    def _expired_cookie_header(request: Request) -> str:
+        tmp = Response()
+        clear_session_cookie(tmp, request)
+        return tmp.headers["set-cookie"]
 
     async def require_admin(request: Request, _: None = Depends(require_auth)) -> None:
         if not request.state.user.is_admin:
@@ -834,6 +856,8 @@ def create_app(
     async def login_form(request: Request, siguiente: str = "", aviso: str = ""):
         if not app.state.accounts.count_users():
             return RedirectResponse("/configuracion-inicial", status_code=303)
+        if app.state.accounts.get_session(request.cookies.get(SESSION_COOKIE)) is not None:
+            return RedirectResponse(safe_next(siguiente), status_code=303)   # ya tiene sesión iniciada
         notice = {"salida": "Cerraste sesión.", "clave": "Contraseña actualizada. Ingresa con la nueva.",
                   "registro": "Solicitud registrada. Si los datos son válidos, quien administra la plataforma "
                               "activará la cuenta y podrás ingresar.",
@@ -882,6 +906,8 @@ def create_app(
     async def register_form(request: Request):
         if app.state.registration == "cerrado" or not app.state.accounts.count_users():
             return RedirectResponse("/ingresar", status_code=303)
+        if app.state.accounts.get_session(request.cookies.get(SESSION_COOKIE)) is not None:
+            return RedirectResponse("/", status_code=303)   # ya tiene sesión iniciada
         return auth_page(request, "register")
 
     @app.post("/registro")
@@ -928,6 +954,11 @@ def create_app(
         HTTPS declarado) y cuando la petición llega desde el mismo equipo: ahí quien
         abre la página es quien instaló el programa. Publicada en Internet, se exige."""
         if app.state.https:
+            return True
+        # Detrás de un proxy en el mismo equipo (nginx, túnel…) toda petición llega
+        # desde 127.0.0.1 aunque venga de Internet: si hay cabeceras de reenvío, se exige la clave.
+        if any(h in request.headers for h in ("x-forwarded-for", "forwarded", "x-real-ip",
+                                               "x-forwarded-host", "cf-connecting-ip")):
             return True
         try:
             return not ipaddress.ip_address(client_ip(request)).is_loopback
@@ -1176,7 +1207,9 @@ def create_app(
         token = app.state.accounts.create_reset_token(target.id)
         audit("enlace_restablecimiento", user_id=current_user(request).id, ip=client_ip(request),
               detail=f"cuenta {target.id}")
-        link = f"{str(request.base_url).rstrip('/')}/restablecer?token={token}"
+        public = os.environ.get(PUBLIC_URL_ENV, "").strip().rstrip("/")
+        base = public if public.startswith(("https://", "http://")) else str(request.base_url).rstrip("/")
+        link = f"{base}/restablecer?token={token}"
         # El enlace se muestra una sola vez y no se guarda en texto plano.
         return _admin_page(request, reset_link=link, notice=("good", "Enlace de restablecimiento creado",
                            f"Entrégalo por un canal seguro a {target.email}. Vence en 1 hora y sirve una sola vez."))
@@ -1487,7 +1520,10 @@ def create_app(
         try:
             await require_auth(request)
         except HTTPException:
-            return render_landing(request)
+            response = render_landing(request)
+            if request.cookies.get(SESSION_COOKIE):   # cookie de una sesión vencida: se borra
+                clear_session_cookie(response, request)
+            return response
         store_ = app.state.store
         overview, kpis = _build_overview(store_)
         me = current_user(request).id
@@ -1580,24 +1616,30 @@ def create_app(
             meter(job, user.id, kind="rescan" if store_for(user).has_scans(job.target) else "scan")
         except CreditError as exc:  # sin saldo o límite del nivel: el análisis no se inicia
             return form_error(str(exc))
-        app.state.jobs[job.id] = job
-        app.state.accounts.record_attempt("scan", str(user.id))
-        audit("analisis_iniciado", user_id=user.id, ip=client_ip(request), detail=f"modo {mode}")
+        try:
+            app.state.jobs[job.id] = job
+            app.state.accounts.record_attempt("scan", str(user.id))
+            audit("analisis_iniciado", user_id=user.id, ip=client_ip(request), detail=f"modo {mode}")
 
-        authorization = None
-        if mode == "audit":
-            domains = tuple(
-                d.strip() for d in allowed_domains.replace("\n", ",").split(",") if d.strip()
-            )
-            authorization = AuthorizationRequest(
-                target=job.target,
-                allowed_domains=domains or (job.target,),
-                authorized_by=authorized_by,
-                contract_reference=contract,
-                confirmed=bool(i_have_authorization),
-            )
+            authorization = None
+            if mode == "audit":
+                domains = tuple(
+                    d.strip() for d in allowed_domains.replace("\n", ",").split(",") if d.strip()
+                )
+                authorization = AuthorizationRequest(
+                    target=job.target,
+                    allowed_domains=domains or (job.target,),
+                    authorized_by=authorized_by,
+                    contract_reference=contract,
+                    confirmed=bool(i_have_authorization),
+                )
 
-        _spawn(_run_job(store_for(user), job, authorization=authorization, record=bool(record)))
+            _spawn(_run_job(store_for(user), job, authorization=authorization, record=bool(record)))
+        except Exception:
+            # Si algo falla antes de lanzar el análisis, no queda un trabajo «en curso»
+            # para siempre (bloquearía el límite de simultáneos) ni créditos reservados.
+            _abandon_job(app, job)
+            raise
         return RedirectResponse(f"/escaneo/{job.id}", status_code=303)
 
     @app.get("/escaneo/{job_id}", response_class=HTMLResponse)
@@ -1610,7 +1652,7 @@ def create_app(
             )
         return templates.TemplateResponse(
             request, "scan_result.html.jinja2",
-            base_context(request, active="new", json_url=f"/api/escaneo/{job.id}",
+            base_context(request, active="new", json_url=f"/api/escaneo/{job.id}?descargar=1",
                          scan_ref=job.id, pdf_available=pdf_available(), **_result_context(
                 app.state.store, job.target, job.result, job.risk, job.created_at,
                 current=_current_priorities(app.state.store),
@@ -1645,7 +1687,7 @@ def create_app(
                           _: None = Depends(require_auth)):
         record = _record_for(target, version)
         ctx = _record_context(target, record)
-        json_url = f"/api/objetivo?target={quote(target, safe='')}"
+        json_url = f"/api/objetivo?target={quote(target, safe='')}&descargar=1"
         # Historial resumido de esta ficha: cambios respecto a la inspección anterior,
         # evolución hasta esta versión y las últimas inspecciones (datos registrados).
         store_ = app.state.store
@@ -1965,10 +2007,15 @@ def create_app(
         # Sitios nuevos: análisis pasivo, guardado, con la misma cola que un análisis manual.
         job_ids = []
         user = current_user(request)
-        for job in metered:
-            app.state.jobs[job.id] = job
-            app.state.accounts.record_attempt("scan", str(user.id))
-            _spawn(_run_job(store_for(user), job, authorization=None, record=True))
+        for index, job in enumerate(metered):
+            try:
+                app.state.jobs[job.id] = job
+                app.state.accounts.record_attempt("scan", str(user.id))
+                _spawn(_run_job(store_for(user), job, authorization=None, record=True))
+            except Exception:
+                for pending in metered[index:]:   # los ya lanzados siguen su curso normal
+                    _abandon_job(app, pending)
+                raise
             job_ids.append(job.id)
         audit("analisis_iniciado", user_id=user.id, ip=client_ip(request), detail=f"comparación ({len(job_ids)})")
         cid = secrets.token_urlsafe(16)
@@ -2071,15 +2118,15 @@ def create_app(
     # -- API JSON (contrato estable, §9.3) ---------------------------------
 
     @app.get("/api/escaneo/{job_id}")
-    async def api_job(request: Request, job_id: str, _: None = Depends(require_auth)):
+    async def api_job(request: Request, job_id: str, descargar: bool = False, _: None = Depends(require_auth)):
         job = owned_job(request, job_id)
         return JSONResponse({
             "id": job.id, "target": job.target, "mode": job.mode, "status": job.status,
             "stage": job.stage, "error": job.error, "risk": job.risk, "result": job.result,
-        })
+        }, headers=_download_headers(job.target) if descargar else None)
 
     @app.get("/api/objetivo")
-    async def api_target(target: str, _: None = Depends(require_auth)):
+    async def api_target(target: str, descargar: bool = False, _: None = Depends(require_auth)):
         record = app.state.store.latest_scan(target)
         if record is None:
             raise HTTPException(status_code=404, detail="Objetivo sin escaneos registrados")
@@ -2088,7 +2135,13 @@ def create_app(
             "target": record.target, "mode": record.mode, "scanned_at": record.scanned_at,
             "risk": calculate(modules).to_dict(), "modules": modules,
             "artifacts": record.artifacts,
-        })
+        }, headers=_download_headers(record.target) if descargar else None)
+
+    def _download_headers(target: str) -> dict:
+        """`?descargar=1` (botón «Datos (JSON)»): se guarda como archivo. Sin el parámetro,
+        la respuesta es la de siempre para quien consume la API."""
+        name = re.sub(r"[^a-z0-9.-]+", "-", _host_of(target).lower()).strip("-") or "sitio"
+        return {"Content-Disposition": f'attachment; filename="datos-{name}.json"'}
 
     @app.get("/api/modulos")
     async def api_modules(_: None = Depends(require_auth)):
@@ -2105,7 +2158,26 @@ def create_app(
     async def validation_error(request: Request, exc: RequestValidationError):
         # Solo los nombres de los campos: no se devuelve lo que envió el cliente.
         fields = sorted({str(e.get("loc", ["", ""])[-1]) for e in exc.errors()})[:10]
+        if _wants_html(request):
+            return _error_page(422, "Datos incompletos o no válidos",
+                               "Faltan datos o alguno no tiene el formato esperado. Vuelve atrás y revisa el formulario.")
         return JSONResponse({"detail": "Datos inválidos en la petición.", "campos": fields}, status_code=422)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        """Errores HTTP (404, 400…). La API (/api/*) y quien pide JSON reciben el JSON
+        de siempre; el navegador, una página legible. Las redirecciones (p. ej. a
+        /ingresar) se respetan tal cual."""
+        headers = getattr(exc, "headers", None) or {}
+        if 300 <= exc.status_code < 400 or exc.status_code in (204, 304):
+            return Response(status_code=exc.status_code, headers=headers)
+        if not _wants_html(request):
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=headers)
+        title = _ERROR_TITLES.get(exc.status_code, "No se pudo completar")
+        detail = exc.detail if isinstance(exc.detail, str) else title
+        if detail in ("Not Found", "Method Not Allowed"):   # textos genéricos de Starlette, en inglés
+            detail = _ERROR_HINTS.get(exc.status_code, title)
+        return _error_page(exc.status_code, title, detail, headers=headers)
 
     @app.exception_handler(Exception)
     async def unexpected_error(request: Request, exc: Exception):
@@ -2113,11 +2185,8 @@ def create_app(
         # consultas SQL, versiones ni configuración.
         ref = secrets.token_hex(4)
         logger.error("error no controlado ref=%s en %s %s", ref, request.method, request.url.path, exc_info=exc)
-        return HTMLResponse(
-            "<!DOCTYPE html><meta charset='utf-8'><title>Error</title>"
-            f"<p>Ocurrió un error inesperado. Si se repite, informa la referencia <code>{ref}</code>.</p>",
-            status_code=500,
-        )
+        return _error_page(500, "Ocurrió un error inesperado",
+                           f"Si se repite, informa la referencia {ref}.")
 
     app.add_middleware(_SecurityHeadersMiddleware, https=lambda: bool(app.state.https))
     app.add_middleware(_BodyLimitMiddleware, max_bytes=MAX_BODY_BYTES)
@@ -2422,6 +2491,51 @@ def _record_job_metrics(job: ScanJob, engine: Engine | None, seconds: float) -> 
         logger.exception("no se pudo registrar el consumo del análisis %s", job.id)
 
 
+_ERROR_TITLES = {400: "Solicitud no válida", 401: "Inicia sesión", 403: "Acceso no permitido",
+                 404: "Página no encontrada", 405: "Acción no permitida", 413: "Petición demasiado grande",
+                 422: "Datos incompletos o no válidos", 429: "Demasiadas solicitudes"}
+_ERROR_HINTS = {404: "La dirección no existe o ya no está disponible para tu cuenta.",
+                405: "Esta dirección no admite esa acción. Usa los botones de la plataforma."}
+
+
+def _wants_html(request: Request) -> bool:
+    """Página de error en HTML salvo en la API (/api/*) o si el cliente pide solo JSON."""
+    if request.url.path.startswith("/api/"):
+        return False
+    accept = request.headers.get("accept", "")
+    return "text/html" in accept or "application/json" not in accept
+
+
+def _error_page(status: int, title: str, detail: str, *, headers: dict | None = None) -> HTMLResponse:
+    """Página de error mínima y autónoma (sin plantillas: también sirve si fallan ellas)."""
+    from markupsafe import escape  # noqa: PLC0415
+
+    return HTMLResponse(
+        "<!DOCTYPE html><html lang='es'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        f"<title>{escape(title)} · IDATA Sentinel</title>"
+        "<style>body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:40rem;margin:3rem auto;"
+        "padding:0 16px;line-height:1.55;color:#1b2a4a;background:#fff;overflow-wrap:anywhere}"
+        "a{color:#1d5fbf}code{font-size:.95em}"
+        "@media (prefers-color-scheme:dark){body{color:#e6e9ef;background:#141821}a{color:#8db8ff}}</style>"
+        f"</head><body><main><p>Error {int(status)}</p><h1>{escape(title)}</h1><p>{escape(detail)}</p>"
+        "<p><a href='/'>Volver al inicio</a></p></main></body></html>",
+        status_code=status, headers=headers,
+    )
+
+
+def _abandon_job(app: FastAPI, job: ScanJob) -> None:
+    """Un análisis que no llegó a lanzarse: se quita de la cola y se devuelve su reserva."""
+    app.state.jobs.pop(job.id, None)
+    job.status = "error"
+    if job.settle is not None:
+        try:
+            job.settle("cancelled")
+        except Exception:  # noqa: BLE001 — una reserva abierta se devuelve al reiniciar
+            logger.exception("no se pudo devolver la reserva del análisis %s", job.id)
+        job.settle = None
+
+
 def _public_job_error(exc: Exception) -> str:
     del exc  # el detalle queda en el registro del servidor (logger.exception)
     return "El análisis no pudo completarse por un error interno. Revisa la dirección e inténtalo de nuevo."
@@ -2569,13 +2683,44 @@ def _target_problem(target: str) -> str | None:
         return None
     if host in _LOCAL_NAMES or host.endswith(_LOCAL_SUFFIXES) or "." not in host:
         return "No se pueden analizar direcciones privadas, locales o internas: solo sitios públicos."
-    try:
-        # Equivalentes numéricos que algunos sistemas interpretan como IP (p. ej. 2130706433).
-        ipaddress.ip_address(int(host, 0))
-        return "No se pueden analizar direcciones privadas, locales o internas: solo sitios públicos."
-    except ValueError:
-        pass
+    # Formas numéricas que el sistema interpreta como IP (127.1, 0177.0.0.1, 0x7f.0.0.1…).
+    numeric = _inet_aton_like(host)
+    if numeric is not None:
+        if not is_public_ip(numeric):
+            return "No se pueden analizar direcciones privadas, locales o internas: solo sitios públicos."
+        return "Escribe la dirección IP en su forma habitual, por ejemplo https://203.0.113.10"
     return None
+
+
+def _inet_aton_like(host: str) -> ipaddress.IPv4Address | None:
+    """IPv4 según las reglas de inet_aton (1 a 4 partes; decimal, octal con 0 inicial
+    o hexadecimal con 0x). None si `host` no es una de esas formas numéricas."""
+    parts = host.split(".")
+    if not 1 <= len(parts) <= 4:
+        return None
+    nums = []
+    for p in parts:
+        low = p.lower()
+        if low.startswith("0x"):
+            digits = low[2:]
+            if digits and not all(c in "0123456789abcdef" for c in digits):
+                return None
+            nums.append(int(digits or "0", 16))
+        elif len(p) > 1 and p.startswith("0"):
+            if not all(c in "01234567" for c in p):
+                return None
+            nums.append(int(p, 8))
+        elif p.isascii() and p.isdigit():
+            nums.append(int(p))
+        else:
+            return None
+    *head, last = nums
+    if any(n > 255 for n in head) or last >= 256 ** (4 - len(head)):
+        return None
+    value = 0
+    for n in head:
+        value = (value << 8) | n
+    return ipaddress.IPv4Address((value << (8 * (4 - len(head)))) | last)
 
 
 def _asset_version() -> str:

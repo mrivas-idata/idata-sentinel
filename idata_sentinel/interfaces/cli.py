@@ -702,11 +702,21 @@ def serve(
     if with_scheduler:
         console.print("[dim]monitoreo continuo activo en este mismo proceso[/dim]")
 
+    # Detrás de un proxy (Railway, nginx…) la IP del cliente llega en X-Forwarded-For.
+    # Solo se confía en esa cabecera si se declara qué proxies son de confianza: es
+    # falsificable por cualquiera si se acepta siempre. Sin declararlo, todo queda como
+    # antes (uvicorn solo confía en 127.0.0.1 o en FORWARDED_ALLOW_IPS).
+    trusted = os.environ.get("IDATA_SENTINEL_PROXY_CONFIABLE", "").strip()
+    extra = {"proxy_headers": True, "forwarded_allow_ips": trusted} if trusted else {}
+    if trusted:
+        console.print(f"[dim]IP del cliente tomada de X-Forwarded-For enviada por: {trusted}[/dim]")
+
     uvicorn.run(
         create_app(store=ScanStore(db), with_scheduler=with_scheduler),
         host=host,
         port=port,
         server_header=False,   # no anunciar el servidor ni su versión
+        **extra,
     )
 
 

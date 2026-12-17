@@ -257,7 +257,9 @@ def test_every_data_route_requires_a_session(app, ana):
     for path in ("/api/objetivo?target=x", "/api/escaneo/x", "/api/modulos"):
         assert anon.get(path).status_code == 401, path
     for path in ("/escanear", "/prioridades", "/objetivo/eliminar", "/comparar", "/salir", "/cuenta/clave"):
-        assert anon.post(path, data={"target": "x"}).status_code == 307, path
+        r = anon.post(path, data={"target": "x"})
+        # 303 (no 307): el navegador no debe reenviar el formulario a /ingresar.
+        assert r.status_code == 303 and r.headers["location"] == "/ingresar?aviso=vencida", path
 
 
 def test_login_sets_hardened_cookie_and_stores_only_a_hash(app, ana):

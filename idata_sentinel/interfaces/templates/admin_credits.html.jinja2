@@ -40,12 +40,13 @@
 
 {# ================= Cuentas ================= #}
 <section id="cuentas" role="tabpanel" aria-labelledby="tab-cuentas" class="tabpanel cr-panel">
+  <h2 class="sr-only">Cuentas</h2>
   <div class="cr-accounts">
   {% for r in rows %}
     <article class="panel cr-acc" aria-labelledby="acc-{{ r.user.id }}">
       <div class="cr-acc-head">
         <div class="cr-acc-who">
-          <strong class="cr-acc-email" id="acc-{{ r.user.id }}">{{ r.user.email }}</strong>
+          <strong class="cr-acc-email" id="acc-{{ r.user.id }}" title="{{ r.user.email }}">{{ r.user.email }}</strong>
           <span class="cr-acc-meta"><span class="tag">{{ r.plan }}</span>
             {% if r.user.status != "active" %}<span class="tag">{{ {"pending": "Pendiente", "disabled": "Desactivada"}[r.user.status] }}</span>{% endif %}</span>
         </div>

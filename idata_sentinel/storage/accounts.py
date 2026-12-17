@@ -323,8 +323,10 @@ class AccountStore:
         with self._connect() as conn:
             conn.execute("UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = 0 WHERE id = ?",
                          (hash_password(password), user_id))
-            # Cambiar la contraseña cierra todas las sesiones abiertas de la cuenta.
+            # Cambiar la contraseña cierra todas las sesiones abiertas de la cuenta
+            # y anula los enlaces de restablecimiento pendientes.
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM reset_tokens WHERE user_id = ?", (user_id,))
 
     def check_password(self, user_id: int, password: str) -> bool:
         with self._connect() as conn:
@@ -346,13 +348,15 @@ class AccountStore:
                 verify_password(password, _DUMMY_HASH)
                 return None, "cuenta-bloqueada"
             if not verify_password(password, row["password_hash"]):
-                failures = row["failed_logins"] + 1
-                locked_until = 0.0
+                # Incremento en la propia base (no «valor leído + 1»): varios intentos
+                # simultáneos no pueden pisarse el contador y esquivar el bloqueo.
+                conn.execute("UPDATE users SET failed_logins = failed_logins + 1 WHERE id = ?", (row["id"],))
+                failures = conn.execute("SELECT failed_logins FROM users WHERE id = ?",
+                                        (row["id"],)).fetchone()[0]
                 if failures >= LOCK_AFTER_FAILURES:
                     extra = failures - LOCK_AFTER_FAILURES
-                    locked_until = now + LOCK_SECONDS * (2 ** min(extra, 5))
-                conn.execute("UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?",
-                             (failures, locked_until, row["id"]))
+                    conn.execute("UPDATE users SET locked_until = ? WHERE id = ?",
+                                 (now + LOCK_SECONDS * (2 ** min(extra, 5)), row["id"]))
                 return None, "clave-incorrecta"
             if row["status"] != "active":
                 return None, f"cuenta-{row['status']}"
@@ -422,12 +426,22 @@ class AccountStore:
         return self.get_user(row["user_id"]) if row else None
 
     def consume_reset_token(self, token: str, password: str) -> User:
+        invalid = "El enlace no es válido o ya venció. Pide uno nuevo a quien administra la plataforma."
         user = self.reset_token_user(token)
         if user is None:
-            raise AccountError("El enlace no es válido o ya venció. Pide uno nuevo a quien administra la plataforma.")
-        self.set_password(user.id, password)
+            raise AccountError(invalid)
+        # La contraseña se valida antes de gastar el enlace: si no sirve, el enlace sigue vigente.
+        problem = password_problem(password, email=user.email)
+        if problem:
+            raise AccountError(problem)
+        # Un solo uso de verdad: el enlace se marca como usado en una única sentencia
+        # condicional. Dos envíos simultáneos no pueden cambiar la contraseña dos veces.
         with self._connect() as conn:
-            conn.execute("UPDATE reset_tokens SET used = 1 WHERE token_hash = ?", (_sha256(token),))
+            claimed = conn.execute("UPDATE reset_tokens SET used = 1 WHERE token_hash = ? AND used = 0"
+                                   " AND expires_at > ?", (_sha256(token), time.time())).rowcount
+        if claimed != 1:
+            raise AccountError(invalid)
+        self.set_password(user.id, password)
         return user
 
     # -- límites de intentos --------------------------------------------------

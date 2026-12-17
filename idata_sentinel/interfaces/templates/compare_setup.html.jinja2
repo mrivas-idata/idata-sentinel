@@ -33,7 +33,7 @@
             <label class="pick">
               <input type="checkbox" name="objetivo" value="{{ s.target }}" {% if s.target in preselected %}checked{% endif %} data-compare-pick>
               <span class="pick-body">
-                <span class="pick-host">{{ s.host }}</span>
+                <span class="pick-host" title="{{ s.host }}">{{ s.host }}</span>
                 <span class="pick-sub">Último análisis: {{ s.scanned_human }}</span>
               </span>
               <span class="grade-chip" data-tone="{{ ui.GRADE_TONE.get(s.grade, 'neutral') }}">{{ s.score }} · <strong>{{ s.grade }}</strong></span>

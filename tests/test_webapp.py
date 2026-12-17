@@ -379,8 +379,8 @@ def test_archive_requires_authentication_in_the_backend(store):
     _seed(store)
     protected = TestClient(create_app(store=store), follow_redirects=False)
     response = protected.post("/objetivo/eliminar", data={"target": TARGET, "csrf_token": "x"})
-    assert response.status_code == 307 and response.headers["location"] == "/ingresar"
-    assert protected.post("/objetivo/restaurar", data={"target": TARGET}).status_code == 307
+    assert response.status_code == 303 and response.headers["location"] == "/ingresar?aviso=vencida"
+    assert protected.post("/objetivo/restaurar", data={"target": TARGET}).status_code == 303
     assert not store.is_archived(TARGET)
 
 

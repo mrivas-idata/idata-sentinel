@@ -30,12 +30,14 @@ def apply_retention(
     reference = datetime.fromisoformat(now) if now else datetime.now(timezone.utc)
     cutoff = (reference - timedelta(days=days)).isoformat()
 
+    # `_q` añade el filtro de la cuenta dueña en modo PostgreSQL (tablas compartidas):
+    # la retención de una cuenta nunca borra ni cuenta análisis de otra.
     with store._connect() as conn:
-        kept = conn.execute(
-            "SELECT COUNT(*) AS n FROM scans WHERE scanned_at < ? AND is_baseline = 1", (cutoff,)
+        kept = store._q(
+            conn, "SELECT COUNT(*) AS n FROM scans WHERE scanned_at < ?{U} AND is_baseline = 1", (cutoff,)
         ).fetchone()["n"]
-        cursor = conn.execute(
-            "DELETE FROM scans WHERE scanned_at < ? AND is_baseline = 0", (cutoff,)
+        cursor = store._q(
+            conn, "DELETE FROM scans WHERE scanned_at < ?{U} AND is_baseline = 0", (cutoff,)
         )
         deleted = cursor.rowcount
 

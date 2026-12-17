@@ -124,7 +124,8 @@ class WebhookNotifier:
             outcome = await client.post(self.url, json=alert.to_dict())
             return outcome.ok
         except Exception:  # una alerta fallida nunca rompe el escaneo
-            logger.exception("no se pudo enviar la alerta a %s", self.url)
+            # Solo el host: la ruta de un webhook (Slack, Teams…) suele ser el secreto.
+            logger.exception("no se pudo enviar la alerta al webhook de %s", urlparse(self.url).hostname or "?")
             return False
 
 
