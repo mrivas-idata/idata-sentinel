@@ -50,8 +50,9 @@ def dockerfile() -> str:
     return (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
 
-def test_container_declares_a_persistent_volume(dockerfile):
-    assert 'VOLUME ["/data"]' in dockerfile
+def test_container_keeps_the_database_in_the_volume(dockerfile):
+    # Railway rechaza la instrucción VOLUME: el volumen se crea en la plataforma.
+    assert not any(linea.startswith("VOLUME") for linea in dockerfile.splitlines())
     assert "ENV IDATA_SENTINEL_DB=/data/sentinel.db" in dockerfile
 
 
@@ -97,6 +98,13 @@ def test_railway_start_command_binds_the_injected_port(railway):
     comando = railway["deploy"]["startCommand"]
     assert "--port $PORT" in comando
     assert "--host 0.0.0.0" in comando
+
+
+def test_railway_start_command_expands_the_port_and_drops_root(railway):
+    """Con Dockerfile, Railway ejecuta el comando sin shell: $PORT llegaría literal."""
+    comando = railway["deploy"]["startCommand"]
+    assert comando.startswith("/bin/sh -c ")
+    assert "/app/iniciar.sh" in comando
 
 
 def test_railway_runs_a_single_replica(railway):

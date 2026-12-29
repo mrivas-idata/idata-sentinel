@@ -1776,7 +1776,7 @@ def create_app(
 
         from idata_sentinel.reporting.pdf_export import offline_url_fetcher  # noqa: PLC0415
 
-        pdf = await asyncio.to_thread(lambda: HTML(string=html, url_fetcher=offline_url_fetcher).write_pdf())
+        pdf = await asyncio.to_thread(lambda: HTML(string=html, url_fetcher=offline_url_fetcher()).write_pdf())
         name = re.sub(r"[^a-z0-9.-]+", "-", _host_of(target).lower()).strip("-") or "sitio"
         return Response(pdf, media_type="application/pdf", headers={
             "Content-Disposition": f'attachment; filename="informe-{tipo}-{name}.pdf"',

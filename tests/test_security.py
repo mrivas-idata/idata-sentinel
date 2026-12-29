@@ -856,7 +856,7 @@ def test_pdf_renderer_cannot_fetch_external_resources(url):
     from idata_sentinel.reporting.pdf_export import offline_url_fetcher
 
     with pytest.raises(ValueError):
-        offline_url_fetcher(url)
+        offline_url_fetcher()(url)
 
 
 def test_sitemap_rejects_entities_even_after_long_comments():

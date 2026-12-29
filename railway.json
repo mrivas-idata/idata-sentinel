@@ -5,7 +5,7 @@
     "dockerfilePath": "Dockerfile"
   },
   "deploy": {
-    "startCommand": "idata-sentinel serve --host 0.0.0.0 --port $PORT --con-monitoreo",
+    "startCommand": "/bin/sh -c \"exec sh /app/iniciar.sh idata-sentinel serve --host 0.0.0.0 --port $PORT --con-monitoreo\"",
     "healthcheckPath": "/api/salud",
     "healthcheckTimeout": 30,
     "restartPolicyType": "ON_FAILURE",
