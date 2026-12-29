@@ -1,0 +1,190 @@
+{% extends "base.html.jinja2" %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}Prioridades — IDATA Sentinel{% endblock %}
+{% block crumbs %}<li>Diagnóstico</li><li aria-current="page">Prioridades</li>{% endblock %}
+
+{% block content %}{% autoescape true %}
+{#- Efecto de cada nivel en lenguaje simple, redactado a partir de su factor real
+    (custom_score.PRIORITY_LEVELS). Los valores nunca se escriben a mano aquí. -#}
+{% set LEVEL_SHORT = {} %}
+{% set LEVEL_EFFECT = {} %}
+{% set LEVEL_INDEX = {} %}
+{% for key, label, factor in levels %}
+  {% set fx = ("%g" | format(factor)) | replace(".", ",") %}
+  {% if factor == 0 %}
+    {% set s = "No influye" %}{% set txt = "No resta puntos en tu evaluación personalizada (×0). El hallazgo sigue visible y conserva su gravedad." %}
+  {% elif factor == 1 %}
+    {% set s = "Influencia estándar" %}{% set txt = "Pesa lo mismo que en la evaluación técnica (×1). Es el valor por defecto." %}
+  {% elif factor > 1 %}
+    {% set s = "Influye más" %}{% set txt = "Cada problema de este aspecto pesa " ~ fx ~ " veces lo normal (×" ~ fx ~ ") en tu evaluación personalizada." %}
+  {% else %}
+    {% set s = "Influye menos" %}{% set txt = "Cada problema de este aspecto pesa solo el " ~ (factor * 100) | round | int ~ " % de lo normal (×" ~ fx ~ ") en tu evaluación personalizada." %}
+  {% endif %}
+  {% set _ = LEVEL_SHORT.update({key: s}) %}{% set _ = LEVEL_EFFECT.update({key: txt}) %}{% set _ = LEVEL_INDEX.update({key: loop.index0}) %}
+{% endfor %}
+{% set steps = levels | length - 1 %}
+{% set counts = {} %}
+{% if preview %}{% for a in preview.result.breakdown %}{% set _ = counts.update({a.key: a}) %}{% endfor %}{% endif %}
+
+{% macro meter(level) -%}
+  {%- set filled = steps - LEVEL_INDEX.get(level, 2) -%}
+  <span class="prio-meter" data-prio-meter aria-hidden="true">{% for i in range(steps) %}<i {% if i < filled %}data-on{% endif %}></i>{% endfor %}</span>
+{%- endmacro %}
+
+<div class="prio-page">
+<header class="page-head">
+  <div class="page-head-main">
+    <h1 class="page-title">Prioridades personalizadas</h1>
+    <p class="page-sub">Indica qué aspectos son más importantes para tu organización y obtén una evaluación adicional ajustada a ellos.</p>
+  </div>
+  <div class="page-head-actions">{{ ui.help_button("prioridades", "Cómo funciona") }}</div>
+</header>
+
+{% if notice %}
+  <div class="alert" data-tone="{{ notice[0] }}" role="status">{{ ui.icon("check" if notice[0] == "good" else "alert") }}
+    <div><strong>{{ notice[1] }}.</strong> <p>{{ notice[2] }}</p></div></div>
+{% endif %}
+{% if errors %}
+  <div class="alert" data-tone="critical" role="alert">{{ ui.icon("alert") }}
+    <div><strong>No se guardaron los cambios.</strong><ul class="bullets small">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div></div>
+{% endif %}
+
+{# 1 · Qué es la puntuación personalizada #}
+<section class="prio-block" aria-labelledby="pb-que">
+  <h2 class="prio-block-title" id="pb-que"><span class="prio-step">1</span> Qué es la puntuación personalizada</h2>
+  <div class="prio-explain">
+    <div class="prio-explain-item">
+      <strong>Evaluación técnica</strong>
+      <p>Es la nota oficial del análisis. Usa la misma fórmula para todos los sitios y <b>no cambia</b> con tus prioridades.</p>
+    </div>
+    <div class="prio-explain-item" data-kind="personal">
+      <strong>Evaluación personalizada</strong>
+      <p>Usa los mismos hallazgos, pero da más o menos peso a cada aspecto según lo que tú indiques. Se muestra aparte.</p>
+    </div>
+    <div class="prio-explain-item">
+      <strong>Lo que nunca cambia</strong>
+      <p>La gravedad de cada hallazgo y la lista de problemas. Ningún problema se oculta por bajar su prioridad.</p>
+    </div>
+  </div>
+</section>
+
+{# 2 · Cómo funcionan las prioridades #}
+<section class="prio-block" aria-labelledby="pb-como">
+  <h2 class="prio-block-title" id="pb-como"><span class="prio-step">2</span> Cómo funcionan las prioridades</h2>
+  <p class="prio-lead">Cada aspecto tiene un nivel. Un nivel más alto hace que sus problemas resten más puntos en tu evaluación personalizada; uno más bajo, menos.</p>
+  <ul class="prio-levels">
+    {% for key, label, factor in levels %}
+      <li><span class="prio" data-level="{{ key }}">{{ label }}</span><span class="prio-levels-short">{{ LEVEL_SHORT[key] }}</span></li>
+    {% endfor %}
+  </ul>
+  <details class="prio-more">
+    <summary>{{ ui.icon("info", "icon-sm") }} Ver cuánto pesa cada nivel {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+    <dl class="prio-more-list">
+      {% for key, label, factor in levels %}<div><dt><span class="prio" data-level="{{ key }}">{{ label }}</span></dt><dd>{{ LEVEL_EFFECT[key] }}</dd></div>{% endfor %}
+    </dl>
+    <p class="hint">El número «×» es el multiplicador que se aplica a los puntos que resta cada hallazgo de ese aspecto.
+      Los techos por severidad{% if score_rules.caps.critical %} (por ejemplo, con un hallazgo crítico la nota técnica no supera {{ score_rules.caps.critical }}){% endif %} solo se aplican en la personalizada a los aspectos en «Media» o superior.</p>
+  </details>
+</section>
+
+<div class="prio-main">
+  {# 3 y 4 · Categorías y su configuración detallada #}
+  <form method="post" action="/prioridades" class="prio-block prio-form" data-prio-form aria-labelledby="pb-lista"
+        data-preview-url="/api/prioridades/vista-previa" data-preview-target="{{ preview.target if preview else '' }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="vista" value="{{ preview.target if preview else '' }}">
+    <div class="prio-block-head">
+      <h2 class="prio-block-title" id="pb-lista"><span class="prio-step">3</span> Tus prioridades por aspecto</h2>
+      <p class="prio-lead">{% if saved %}Última modificación: {{ saved.updated_at[:10] }}.{% else %}Aún no guardas una configuración: todos los aspectos están en «Media».{% endif %}
+        Abre un aspecto para ver qué evalúa y cambiar su nivel.</p>
+    </div>
+
+    <div class="prio-cards">
+    {% for a in aspects %}
+      {% set b = counts.get(a.key) %}{% set cur = values.get(a.key, 'media') %}
+      <details class="prio-card" id="aspecto-{{ a.key }}" data-prio-row="{{ a.key }}">
+        <summary class="prio-card-head">
+          <span class="prio-card-name">{{ a.label }}</span>
+          <span class="prio-card-level">
+            <span class="prio" data-level="{{ cur }}" data-prio-badge>Prioridad: {{ (levels | selectattr(0, "equalto", cur) | first)[1] }}</span>
+            {{ meter(cur) }}
+          </span>
+          <span class="prio-card-brief">{{ a.description.split(" (")[0].rstrip(".") }}.</span>
+          {% if preview %}
+            <span class="prio-card-stat" data-prio-stat="{{ a.key }}">{% if b and b.evaluated %}{{ b.findings }} hallazgo(s) en {{ preview.host }}{% else %}No evaluado en {{ preview.host }}{% endif %}</span>
+          {% endif %}
+          <span class="prio-card-action">{{ ui.icon("sliders", "icon-sm") }} <span class="when-closed">Modificar prioridad</span><span class="when-open">Cerrar</span> {{ ui.icon("chevron", "icon-sm chev") }}</span>
+        </summary>
+        <div class="prio-card-body">
+          <div class="prio-card-info">
+            <h3 class="prio-h">Qué evalúa</h3>
+            <p>{{ a.description }}</p>
+            {% if preview and b and b.evaluated %}
+              <h3 class="prio-h">En {{ preview.host }}</h3>
+              <p>{{ b.findings }} hallazgo(s) en este aspecto; restan {{ b.technical_points }} pts en la evaluación técnica.</p>
+            {% endif %}
+            <h3 class="prio-h">Qué cambia si la ajustas</h3>
+            <p>Subirla hace que estos problemas resten más en tu evaluación personalizada; bajarla, que resten menos. La evaluación técnica y la gravedad no cambian.</p>
+          </div>
+          <fieldset class="prio-options">
+            <legend class="prio-h">Nivel de prioridad</legend>
+            {% for key, label, factor in levels %}
+              <input type="radio" id="p-{{ a.key }}-{{ key }}" name="p_{{ a.key }}" value="{{ key }}" {% if cur == key %}checked{% endif %}>
+              <label for="p-{{ a.key }}-{{ key }}" data-level="{{ key }}" data-label="{{ label }}">
+                <span class="prio-opt-name">{{ label }} <span class="prio-opt-x">×{{ ("%g" | format(factor)) | replace(".", ",") }}</span></span>
+                <span class="prio-opt-effect">{{ LEVEL_SHORT[key] }}</span>
+              </label>
+            {% endfor %}
+          </fieldset>
+        </div>
+      </details>
+    {% endfor %}
+    </div>
+
+    <div class="prio-actions">
+      <button class="btn" type="submit">{{ ui.icon("check", "icon-sm") }} Guardar prioridades</button>
+      <button class="btn btn-ghost" type="submit" name="accion" value="restablecer" formnovalidate>{{ ui.icon("refresh", "icon-sm") }} Restablecer todo a «Media»</button>
+      <p class="hint">Se aplican a los próximos análisis. Cada análisis guardado conserva la configuración con que se evaluó.</p>
+    </div>
+  </form>
+
+  {# 5 · Resultado #}
+  <section class="prio-block prio-result" aria-labelledby="pb-res">
+    <h2 class="prio-block-title" id="pb-res"><span class="prio-step">4</span> Resultado</h2>
+    <div class="panel prio-preview" aria-live="polite">
+      {% if preview %}
+      <div class="panel-body">
+        <form method="get" action="/prioridades" class="preview-site">
+          <label for="vista">Sitio de ejemplo</label>
+          <div class="inline-field">
+            <select id="vista" name="vista" data-preview-select>
+              {% for t in preview_targets %}<option value="{{ t }}" {% if t == preview.target %}selected{% endif %}>{{ t }}</option>{% endfor %}
+            </select>
+            <button class="btn btn-ghost btn-sm" type="submit" data-preview-go>Ver</button>
+          </div>
+        </form>
+        <dl class="before-after">
+          <div><dt>Técnica</dt><dd><b data-pv="technical">{{ preview.result.technical }}</b> <span class="muted">nota {{ preview.result.technical_grade }}</span></dd>
+            <dd class="hint">No cambia con las prioridades.</dd></div>
+          <div data-kind="personal"><dt>Personalizada guardada</dt><dd><b data-pv="before">{{ preview.saved.score if preview.saved.score is not none else "—" }}</b>
+            {% if preview.saved.grade %}<span class="muted">nota {{ preview.saved.grade }}</span>{% endif %}</dd></div>
+          <div data-kind="personal" class="ba-after"><dt>Con los cambios</dt><dd><b data-pv="after">{{ preview.result.score if preview.result.score is not none else "—" }}</b>
+            <span class="muted" data-pv="after-grade">{{ "nota " ~ preview.result.grade if preview.result.grade else "" }}</span>
+            <span class="score-delta" data-pv="delta">{% if preview.result.score is not none and preview.saved.score is not none %}{% set d = preview.result.score - preview.saved.score %}{{ ("+" if d > 0 else "") ~ d if d else "sin cambio" }}{% endif %}</span></dd></div>
+        </dl>
+        <p class="hint" data-pv="none" {% if preview.result.score is not none %}hidden{% endif %}>Todos los aspectos con hallazgos están en «No prioritaria»: no hay nada que ponderar.</p>
+        <h3 class="eyebrow">Aspectos que más restan</h3>
+        <ol class="influence" data-pv="top">
+          {% for a in preview.result.top_custom %}<li><span>{{ a.label }}</span><b>−{{ a.custom_points }}</b> <span class="muted small">({{ a.level_label }})</span></li>
+          {% else %}<li class="muted">Ningún aspecto resta puntos.</li>{% endfor %}
+        </ol>
+        <p class="hint">Valores del último análisis guardado de este sitio. Puntos antes de aplicar el techo por severidad. «Con los cambios» se actualiza al elegir un nivel, antes de guardar.</p>
+      </div>
+      {% else %}
+      <div class="panel-body"><p class="small muted">Cuando tengas un sitio analizado y guardado verás aquí cómo cambia su puntuación personalizada.</p></div>
+      {% endif %}
+    </div>
+  </section>
+</div>
+</div>
+{% endautoescape %}{% endblock %}

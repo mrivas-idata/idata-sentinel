@@ -1,0 +1,280 @@
+{% extends "base.html.jinja2" %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}Comparación de {{ cmp.sites | length }} sitios — IDATA Sentinel{% endblock %}
+{% block crumbs %}<li>Diagnóstico</li><li><a href="/comparar">Comparar sitios</a></li><li aria-current="page">Resultado</li>{% endblock %}
+{% block topbar_actions %}{% autoescape true %}
+  <a class="btn btn-ghost btn-sm" href="/comparar?{% for s in cmp.sites %}objetivo={{ s.target | urlencode }}{% if not loop.last %}&{% endif %}{% endfor %}">{{ ui.icon("sliders", "icon-sm") }}<span class="btn-label">Cambiar selección</span></a>
+  <button type="button" class="btn btn-ghost btn-sm" data-print>{{ ui.icon("print", "icon-sm") }}<span class="btn-label">Imprimir</span></button>
+{% endautoescape %}{% endblock %}
+
+{% block content %}{% autoescape true %}
+{% set sites = cmp.sites %}
+{% set n = sites | length %}
+{% set max_total = (sites | map(attribute="total") | max) or 1 %}
+
+<header class="page-head">
+  <div class="page-head-main">
+    <h1 class="page-title">Comparación de {{ n }} sitios</h1>
+    <p class="page-sub">Último análisis guardado de cada sitio, lado a lado.</p>
+  </div>
+  <div class="page-head-actions">{{ ui.help_button("comparador", "Cómo leer esta comparación") }}</div>
+</header>
+
+{% if missing %}
+  <div class="alert alert-compact" data-tone="warn" style="margin-bottom: 14px;">{{ ui.icon("alert") }}
+    <div>Sin análisis guardado, no se incluyen: {% for t in missing %}<code>{{ t }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.</div></div>
+{% endif %}
+{% if cmp.warnings %}
+  <div class="alert" data-tone="warn" style="margin-bottom: 18px;">{{ ui.icon("info") }}
+    <div><strong>Antes de comparar, ten en cuenta:</strong>
+      <ul class="bullets small">{% for w in cmp.warnings %}<li>{{ w }}</li>{% endfor %}</ul></div></div>
+{% endif %}
+
+{# 0. Resultado de la comparación, en palabras (generado con los datos reales) #}
+{% set ex = cmp.explain %}
+{% if ex %}
+<section class="panel section verdict-box" id="resultado" aria-labelledby="h-resultado" style="margin-bottom: 18px;">
+  <div class="panel-head"><h2 class="panel-title" id="h-resultado">{{ ui.icon("check", "icon-sm") }} Resultado de la comparación</h2></div>
+  <div class="panel-body verdict-box">
+    <p class="lead">{{ ex.lead }}</p>
+    <ul class="verdict-points">{% for p in ex.points %}<li>{{ p }}</li>{% endfor %}</ul>
+    <p class="chart-foot"><strong>Veredicto:</strong> {{ ex.verdict }}</p>
+    <details class="tech">
+      <summary>{{ ui.icon("info", "icon-sm") }} Límites de esta comparación {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+      <div class="tech-body"><ul class="bullets small">{% for l in ex.limits %}<li>{{ l }}</li>{% endfor %}
+        <li>Se consideran relevantes las diferencias de {{ ex.gap }} puntos o más (un tramo de nota).</li></ul></div>
+    </details>
+  </div>
+</section>
+{% endif %}
+
+{# 1. Tarjetas por sitio #}
+<section class="site-cards" aria-label="Resumen por sitio" style="--n: {{ [n, 4] | min }};">
+  {% for s in sites %}
+  <article class="site-card" data-site="{{ loop.index0 }}">
+    <header class="site-card-head">
+      <span class="site-dot" data-i="{{ loop.index0 }}" aria-hidden="true"></span>
+      <div class="site-card-title">
+        <h2 title="{{ s.target }}">{{ s.host }}</h2>
+        <div class="cell-sub">{{ s.scanned_human }} · {{ ui.MODE_LABEL.get(s.mode, s.mode) }}</div>
+      </div>
+      {% if cmp.best == s.target %}<span class="tag" data-tone="good">{{ ui.icon("check", "icon-sm") }} Mejor nota técnica</span>{% endif %}
+    </header>
+    <div class="site-scores">
+      <div><span class="score-mini-label">Técnica</span>
+        <span class="score-mini">{{ s.technical }}</span>
+        <span class="grade-chip" data-tone="{{ ui.GRADE_TONE.get(s.grade, 'neutral') }}">Nota <strong>{{ s.grade }}</strong></span></div>
+      <div data-kind="personal"><span class="score-mini-label">Personalizada</span>
+        <span class="score-mini">{{ s.custom if s.custom is not none else "—" }}</span>
+        {% if s.custom_grade %}<span class="grade-chip" data-tone="personal">Nota <strong>{{ s.custom_grade }}</strong></span>{% endif %}</div>
+    </div>
+    <div class="sevbar" role="img" aria-label="{{ s.total }} hallazgos: {% for k in ui.SEV_KEYS if s.counts[k] %}{{ s.counts[k] }} {{ ui.SEV_LABEL[k] | lower }}{% if not loop.last %}, {% endif %}{% endfor %}">
+      {% for k in ui.SEV_KEYS if s.counts[k] %}<span data-sev="{{ k }}" style="width: {{ s.counts[k] * 100 / s.total }}%"></span>{% endfor %}
+    </div>
+    <ul class="sev-counts">
+      {% for k in ["critical", "high", "medium", "low"] %}<li data-sev="{{ k }}"><b>{{ s.counts[k] }}</b> {{ ui.SEV_PLURAL[k] | lower }}</li>{% endfor %}
+    </ul>
+    {% if s.coverage_blocked %}<p class="tag" data-tone="warn">{{ ui.icon("alert", "icon-sm") }} Cobertura bloqueada</p>{% endif %}
+    {% if s.compliance %}<p class="small muted">Ley 21.719: {{ s.compliance.with_gaps }} principio(s) con brecha · {{ s.compliance.with_observations }} con observaciones</p>
+    {% else %}<p class="small muted">Ley 21.719: no evaluado</p>{% endif %}
+    <footer class="site-card-foot">
+      <a class="btn btn-ghost btn-sm" href="/objetivo?target={{ s.target | urlencode }}">Ver informe</a>
+      <a class="btn btn-ghost btn-sm" href="/objetivo/historial?target={{ s.target | urlencode }}">{{ ui.icon("history", "icon-sm") }} Historial</a>
+    </footer>
+  </article>
+  {% endfor %}
+</section>
+
+{# 2. Gráficos #}
+<section class="insight-grid" style="margin-top: 18px;">
+  <article class="panel chart-card">
+    <div class="panel-head"><h2 class="panel-title">Puntuación por sitio</h2></div>
+    <div class="panel-body">
+      <div class="legend legend-row"><span class="legend-item" data-tone="accent"><i style="background: var(--accent)"></i>Técnica (oficial)</span><span class="legend-item"><i style="background: var(--c-purple)"></i>Personalizada{% if priorities_default %} (= técnica: prioridades en «Media»){% endif %}</span></div>
+      {% for s in sites %}
+        <div class="pair-bars">
+          <div class="pair-label">{{ s.host }}</div>
+          {{ ui.hbar("Técnica", s.technical, "accent", "/100") }}
+          {% if s.custom is not none %}{{ ui.hbar("Personalizada", s.custom, "personal", "/100") }}{% else %}<p class="hbar-note">Personalizada: sin aspectos con prioridad.</p>{% endif %}
+        </div>
+      {% endfor %}
+      {% set ranked = sites | sort(attribute="technical") %}
+      <p class="chart-foot"><strong>{{ ranked[-1].host }}</strong> tiene la mejor nota técnica ({{ ranked[-1].technical }}){% if ranked[0].technical < ranked[-1].technical %}; <strong>{{ ranked[0].host }}</strong> la más baja ({{ ranked[0].technical }}), {{ ranked[-1].technical - ranked[0].technical }} pts menos{% else %}; todos empatan{% endif %}.</p>
+    </div>
+  </article>
+  <article class="panel chart-card">
+    <div class="panel-head"><h2 class="panel-title">Hallazgos por severidad</h2></div>
+    <div class="panel-body">
+      <p class="chart-note">Cantidad de hallazgos; la barra más larga = {{ max_total }}.</p>
+      {% for s in sites %}
+        <div class="stack-row">
+          <div class="stack-head"><span>{{ s.host }}</span><b>{{ s.total }}</b></div>
+          <div class="sevbar" style="width: {{ (s.total * 100 / max_total) if s.total else 0 }}%; min-width: {{ '4px' if s.total else '0' }};" aria-hidden="true">
+            {% for k in ui.SEV_KEYS if s.counts[k] %}<span data-sev="{{ k }}" style="width: {{ s.counts[k] * 100 / s.total }}%" title="{{ ui.SEV_PLURAL[k] }}: {{ s.counts[k] }}"></span>{% endfor %}
+          </div>
+          {% if not s.total %}<div class="hbar-note">Sin hallazgos que requieran revisión.</div>{% endif %}
+        </div>
+      {% endfor %}
+      <div class="legend legend-row" aria-hidden="true">{% for k in ui.SEV_KEYS %}<span class="legend-item" data-sev="{{ k }}"><i></i>{{ ui.SEV_LABEL[k] }}</span>{% endfor %}</div>
+      {% set sev_sites = sites | selectattr("counts.critical") | list + sites | rejectattr("counts.critical") | selectattr("counts.high") | list %}
+      <p class="chart-foot">{% if sev_sites %}{{ sev_sites | length }} de {{ n }} sitio(s) tienen hallazgos críticos o altos: {% for s in sev_sites %}<strong>{{ s.host }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}.{% else %}Ningún sitio tiene hallazgos críticos ni altos.{% endif %}</p>
+    </div>
+  </article>
+</section>
+
+{# 3. Aspectos #}
+<section class="panel section" id="aspectos" style="margin-top: 18px;">
+  <div class="panel-head" style="flex-wrap: wrap;">
+    <div><h2 class="section-title">Comparación por aspecto</h2>
+      <p class="section-sub">Puntuación de cada aspecto (100 = sin problemas). ▲ mejor y ▼ peor resultado cuando la diferencia es relevante. «No evaluado» no cuenta como correcto ni como incorrecto.</p></div>
+  </div>
+  <div class="table-wrap">
+    <table class="table aspect-table cat-table">
+      <thead><tr><th scope="col">Aspecto</th>{% for s in sites %}<th scope="col" class="num"><span class="site-dot" data-i="{{ loop.index0 }}" aria-hidden="true"></span> {{ s.host }}</th>{% endfor %}<th scope="col">Diferencia</th></tr></thead>
+      <tbody>
+      {% for a in cmp.aspects %}{% set row = (ex.rows | selectattr("key", "equalto", a.key) | first) if ex else none %}
+        <tr data-aspect-row="{{ a.key }}">
+          <th scope="row">{{ a.label }}</th>
+          {% for s in sites %}{% set d = s.aspects[a.key] %}{% set c = row.cells[loop.index0] if row else none %}
+            {% if not d.evaluated %}<td class="num cell-na">No evaluado</td>
+            {% else %}
+              {% set tone = "good" if d.score >= 90 else ("warn" if d.score >= 70 else ("serious" if d.score >= 60 else "critical")) %}
+              <td class="num"><span class="cell-score cat-cell" data-tone="{{ tone }}" data-rank="{{ c.rank if c else '' }}"
+                    {% if c and c.rank %}title="{{ 'Mejor resultado' if c.rank == 'best' else 'Peor resultado' }} en este aspecto"{% endif %}>{{ d.score }}</span>
+                <span class="cell-sub">{{ d.findings ~ " hallazgo(s)" if d.findings else "sin hallazgos" }}</span></td>
+            {% endif %}
+          {% endfor %}
+          <td class="cat-note">{% if not row or row.compared < 2 %}Sin comparación (evaluado en un solo sitio)
+            {% elif row.relevant %}<strong>{{ row.gap }} pts</strong> · relevante{% else %}{{ row.gap }} pts · similar{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{# 3b. Ventajas y desventajas de cada sitio #}
+{% if ex %}
+<section class="section" id="ventajas" aria-labelledby="h-ventajas" style="margin-top: 18px;">
+  <div class="section-head"><div>
+    <h2 class="section-title" id="h-ventajas">Ventajas y desventajas de cada sitio</h2>
+    <p class="section-sub">Qué tiene bien cada sitio, qué debería mejorar y en qué se diferencia de los demás.</p></div></div>
+  <div class="procon-grid">
+    {% for p in ex.per_site %}{% set s = sites[p.site] %}
+    <article class="procon">
+      <h3><span class="site-dot" data-i="{{ p.site }}" aria-hidden="true"></span>{{ p.host }}
+        <span class="grade-chip" data-tone="{{ ui.GRADE_TONE.get(s.grade, 'neutral') }}" style="margin-left: auto;">{{ s.technical }} · {{ s.grade }}</span></h3>
+      <div><h4>Ventajas frente a los demás</h4>
+        {% if p.advantages %}<ul class="pros">{% for x in p.advantages %}<li>Mejor resultado en {{ x | lower }}</li>{% endfor %}</ul>
+        {% else %}<p class="empty-line">Sin ventajas relevantes frente a los demás.</p>{% endif %}</div>
+      <div><h4>Desventajas frente a los demás</h4>
+        {% if p.disadvantages %}<ul class="cons">{% for x in p.disadvantages %}<li>Peor resultado en {{ x | lower }}</li>{% endfor %}</ul>
+        {% else %}<p class="empty-line">Sin desventajas relevantes frente a los demás.</p>{% endif %}</div>
+      <div><h4>Bien configurado</h4>
+        {% if p.good %}<ul class="pros">{% for x in p.good %}<li>{{ x }}: sin problemas detectados</li>{% endfor %}</ul>
+        {% else %}<p class="empty-line">Todos los aspectos evaluados tienen algún hallazgo.</p>{% endif %}</div>
+      <div><h4>Debería mejorar</h4>
+        {% if p.improve %}<ul class="cons">{% for x in p.improve %}<li>{{ x }}{% if x in p.severe_aspects %} <strong>(crítico o alto)</strong>{% endif %}</li>{% endfor %}</ul>
+        {% else %}<p class="empty-line">Nada pendiente en lo evaluado.</p>{% endif %}</div>
+      <div><h4>Problemas que solo tiene este sitio</h4>
+        {% if p.distinct %}<ul class="cons">{% for d in p.distinct %}<li>{{ d.title }} <span class="muted small">({{ ui.SEV_LABEL[d.severity] | lower }})</span></li>{% endfor %}
+          {% if p.distinct_more %}<li class="muted">y {{ p.distinct_more }} más (ver abajo)</li>{% endif %}</ul>
+        {% else %}<p class="empty-line">Ninguno: sus problemas también aparecen en otro sitio.</p>{% endif %}</div>
+      {% if p.not_evaluated %}<p class="small muted">No evaluado: {{ p.not_evaluated | join(", ") | lower }}.</p>{% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{# 4. Problemas: filtros + compartidos + exclusivos #}
+<section class="panel section" id="problemas" style="margin-top: 18px;" data-compare-filters>
+  <div class="panel-head" style="flex-wrap: wrap; gap: 12px;">
+    <div><h2 class="section-title">Problemas compartidos y exclusivos</h2>
+      <p class="section-sub">Un problema es «compartido» cuando el mismo control falla en más de un sitio. Se muestra la severidad más alta observada.</p></div>
+  </div>
+  <div class="panel-body filter-bar" role="group" aria-label="Filtros">
+    <label>Sitio
+      <select data-cf="site"><option value="">Todos</option>{% for s in sites %}<option value="{{ loop.index0 }}">{{ s.host }}</option>{% endfor %}</select></label>
+    <label>Severidad
+      <select data-cf="sev"><option value="">Todas</option>{% for k in ui.SEV_KEYS %}<option value="{{ k }}">{{ ui.SEV_LABEL[k] }}</option>{% endfor %}</select></label>
+    <label>Aspecto
+      <select data-cf="aspect"><option value="">Todos</option>{% for a in cmp.aspects %}<option value="{{ a.key }}">{{ a.label }}</option>{% endfor %}</select></label>
+    <label>Tipo
+      <select data-cf="kind"><option value="">Compartidos y exclusivos</option><option value="shared">Solo compartidos</option><option value="exclusive">Solo exclusivos</option></select></label>
+    <span class="small muted" data-cf-count aria-live="polite"></span>
+  </div>
+
+  <div class="panel-body">
+    <h3 class="eyebrow">Compartidos ({{ cmp.shared | length }})</h3>
+    {% if cmp.shared %}
+    <ul class="problem-list">
+      {% for p in cmp.shared %}
+        <li data-cf-item data-kind="shared" data-sev="{{ p.severity }}" data-aspect="{{ p.aspect_key }}" data-sites=" {{ p.sites | join(' ') }} ">
+          {{ ui.sev_badge(p.severity) }}
+          <div class="problem-main"><span class="cell-main">{{ p.title }}</span>
+            <span class="cell-sub">{{ p.aspect }} · en {{ p.sites | length }} de {{ n }} sitios{% if p.tech_title != p.title %} · <span class="tech-name">{{ p.tech_title }}</span>{% endif %}</span></div>
+          <span class="site-chips">{% for i in p.sites %}<span class="site-chip" data-i="{{ i }}">{{ sites[i].host }}</span>{% endfor %}</span>
+        </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="small muted">Los sitios no comparten problemas.</p>{% endif %}
+  </div>
+
+  <div class="panel-body">
+    <h3 class="eyebrow">Exclusivos de cada sitio y recomendaciones</h3>
+    <div class="exclusive-grid">
+      {% for s in sites %}{% set i = loop.index0 %}
+      <details class="panel exclusive" data-cf-site-block="{{ i }}" {% if n <= 3 %}open{% endif %}>
+        <summary><span class="site-dot" data-i="{{ i }}" aria-hidden="true"></span> <strong>{{ s.host }}</strong>
+          <span class="muted small">{{ cmp.exclusive[i] | length }} exclusivo(s) · {{ s.groups | length }} problema(s) en total</span>
+          {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+        <div class="exclusive-body">
+          {% if cmp.exclusive[i] %}
+          <ul class="problem-list">
+            {% for p in cmp.exclusive[i] %}{% set g = s.groups | selectattr("base_id", "equalto", p.base_id) | first %}
+              <li data-cf-item data-kind="exclusive" data-sev="{{ p.severity }}" data-aspect="{{ p.aspect_key }}" data-sites=" {{ i }} ">
+                {{ ui.sev_badge(p.severity) }}
+                <div class="problem-main"><span class="cell-main">{{ p.title }}</span>
+                  <span class="cell-sub">{{ p.aspect }}{% if p.tech_title != p.title %} · <span class="tech-name">{{ p.tech_title }}</span>{% endif %}</span>
+                  {% if g and g.recommendation %}<span class="problem-fix"><b>Recomendación:</b> {{ g.recommendation }}</span>{% endif %}</div>
+              </li>
+            {% endfor %}
+          </ul>
+          {% else %}<p class="small muted">No tiene problemas exclusivos: todos los suyos se repiten en otro sitio.</p>{% endif %}
+          {% set top = s.groups[:3] %}
+          {% if top %}
+            <h4 class="fix-first-title">Qué corregir primero en este sitio</h4>
+            <ol class="fix-first">
+              {% for g in top %}{% set rec = g.recommendation or "" %}{% set long = rec | length > 140 %}
+              <li class="fix-first-item">
+                <span class="fix-first-num" aria-hidden="true">{{ loop.index }}</span>
+                <div class="fix-first-main">
+                  <div class="fix-first-head">{{ ui.sev_badge(g.severity) }}<strong class="fix-first-name">{{ g.title }}</strong></div>
+                  {% if rec %}
+                    <p class="fix-first-rec{% if long %} is-clamped{% endif %}"><span class="fix-first-label">Recomendación:</span> {{ rec }}</p>
+                  {% endif %}
+                  {% if long or (g.tech_title and g.tech_title != g.title) %}
+                  <details class="fix-first-more">
+                    <summary>{{ "Ver recomendación técnica completa" if long else "Ver detalle técnico" }} {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+                    <dl>
+                      {% if g.tech_title and g.tech_title != g.title %}<div><dt>Nombre técnico</dt><dd><span class="tech-name">{{ g.tech_title }}</span></dd></div>{% endif %}
+                      {% if rec %}<div><dt>Recomendación completa</dt><dd class="fix-first-full">{{ rec }}</dd></div>{% endif %}
+                    </dl>
+                  </details>
+                  {% endif %}
+                </div>
+              </li>
+              {% endfor %}
+            </ol>
+          {% endif %}
+        </div>
+      </details>
+      {% endfor %}
+    </div>
+  </div>
+  <p class="panel-body small muted" data-cf-empty hidden>Ningún problema coincide con los filtros elegidos.</p>
+</section>
+
+<p class="small muted" style="margin-top: 14px;">La comparación describe el estado de cada sitio en la fecha de su análisis. No es una garantía de seguridad ni una certificación de cumplimiento legal.</p>
+{% endautoescape %}{% endblock %}

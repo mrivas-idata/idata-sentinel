@@ -1,0 +1,57 @@
+{% extends "base.html.jinja2" %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}Verificar dominio — IDATA Sentinel{% endblock %}
+{% block crumbs %}<li><a href="/">Panel principal</a></li><li><a href="/cuenta">Mi cuenta</a></li><li aria-current="page">Verificar dominio</li>{% endblock %}
+
+{% block content %}{% autoescape true %}
+<div class="page-head"><div class="page-head-main">
+  <h1 class="page-title">Verificar la propiedad de un dominio</h1>
+  <p class="page-sub">La auditoría autorizada exige demostrar que controlas el dominio. La verificación es de esta cuenta,
+    vale {{ valid_days }} días y Sentinel la comprueba de forma pasiva (una consulta DNS o una sola descarga por HTTPS, sin seguir redirecciones).</p>
+</div></div>
+
+{% if notice %}
+  <div class="alert" data-tone="{{ notice[0] }}" role="{{ 'alert' if notice[0] == 'critical' else 'status' }}">{{ ui.icon("check" if notice[0] == "good" else "alert") }}
+    <div><strong>{{ notice[1] }}.</strong> <p>{{ notice[2] }}</p></div></div>
+{% endif %}
+
+<section class="panel cr-block" aria-labelledby="h-nuevo" style="max-width: 720px;">
+  <h2 class="section-title" id="h-nuevo">Agregar dominio</h2>
+  <form method="post" action="/verificar-dominio" class="cr-roles" data-submit-once>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="dominio" class="small">Dominio</label>
+    <input type="text" id="dominio" name="dominio" maxlength="253" required placeholder="ejemplo.cl" autocomplete="off" spellcheck="false">
+    <button class="btn btn-sm" type="submit">Generar código</button>
+  </form>
+</section>
+
+{% for d in domains %}
+<section class="panel cr-block" aria-labelledby="h-d{{ d.id }}" style="max-width: 960px;">
+  <h2 class="section-title" id="h-d{{ d.id }}">{{ d.domain }} <span class="tag">{{ d.state }}</span></h2>
+  {% if d.valid %}
+    <p>Verificado por {{ "DNS (cubre también sus subdominios)" if d.method == "dns" else "archivo (cubre solo este nombre)" }}
+      el {{ d.verified_human }} · vence el {{ d.expires_human }}.</p>
+  {% else %}
+    <p class="small">Publica el código con <strong>uno</strong> de estos métodos y pulsa «Comprobar»:</p>
+    <ol class="bullets small">
+      <li><strong>DNS</strong> (recomendado): crea un registro <code>TXT</code> en <code>{{ d.domain }}</code> con el valor
+        <code class="url-line" style="user-select: all;">{{ txt_prefix }}{{ d.token }}</code></li>
+      <li><strong>Archivo</strong>: publica <code>https://{{ d.domain }}{{ well_known }}</code> con este contenido
+        <code class="url-line" style="user-select: all;">{{ d.token }}</code></li>
+    </ol>
+    {% if d.last_result %}<p class="hint">Última comprobación: {{ d.last_result }}</p>{% endif %}
+  {% endif %}
+  <div class="cr-roles">
+    {% for m, label in [("dns", "Comprobar DNS"), ("file", "Comprobar archivo")] %}
+    <form method="post" action="/verificar-dominio/{{ d.id }}/comprobar" data-submit-once>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="metodo" value="{{ m }}">
+      <button class="btn btn-sm {{ 'btn-ghost' if d.valid }}" type="submit">{{ label }}</button></form>
+    {% endfor %}
+    {% if d.status != "revoked" %}
+    <form method="post" action="/verificar-dominio/{{ d.id }}/revocar" data-submit-once>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-ghost btn-sm" type="submit">Revocar</button></form>
+    {% endif %}
+  </div>
+</section>
+{% endfor %}
+{% endautoescape %}{% endblock %}

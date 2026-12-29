@@ -1,0 +1,39 @@
+{% extends "base.html.jinja2" %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}Preparando la comparación — IDATA Sentinel{% endblock %}
+{% block crumbs %}<li>Diagnóstico</li><li><a href="/comparar">Comparar sitios</a></li><li aria-current="page">Preparando</li>{% endblock %}
+{#- Se recarga sola mientras haya análisis en curso (con o sin JavaScript). -#}
+{% block head %}{% if pending %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+
+{% block content %}{% autoescape true %}
+<section class="panel status-card">
+  <div class="panel-body" style="padding: 26px 26px 22px;">
+    <div class="eyebrow">{{ "Analizando sitios nuevos" if pending else "Análisis terminados" }}</div>
+    <h1 class="page-title" style="margin-top: 4px;">Preparando la comparación</h1>
+    <p class="page-sub">Los sitios nuevos se analizan en modo pasivo, uno junto al otro, esperando al menos 2 s entre peticiones. Puede tardar varios minutos.</p>
+  </div>
+  <div class="panel-body" style="border-top: 1px solid var(--border);" aria-live="polite">
+    {% if pending %}<div class="progress" role="progressbar" aria-label="Análisis en progreso"><div class="progress-bar"></div></div>{% endif %}
+    <ul class="job-list">
+      {% for j in jobs %}
+        <li data-state="{{ j.status }}">
+          <span class="job-state">{% if j.status == "done" %}{{ ui.icon("check", "icon-sm") }} Listo{% elif j.status == "error" %}{{ ui.icon("alert", "icon-sm") }} Falló{% else %}<span class="spinner" aria-hidden="true"></span> En curso{% endif %}</span>
+          <span class="job-host">{{ j.host }}</span>
+          <span class="muted small">{{ j.stage if j.status == "running" else "" }}</span>
+        </li>
+      {% endfor %}
+    </ul>
+    {% if failed %}
+      <div class="alert alert-compact" data-tone="warn" style="margin-top: 14px;">{{ ui.icon("alert") }}
+        <div>{{ failed | length }} sitio(s) no se pudieron analizar (por ejemplo, porque no respondieron). La comparación sigue con los demás.</div></div>
+    {% endif %}
+    <p class="small muted" style="margin-top: 12px;">{{ ready | length }} sitio(s) con análisis guardado.{% if pending %} Esta página se actualiza sola cada 5 segundos.{% endif %}</p>
+  </div>
+  <div class="panel-foot" style="display:flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap;">
+    <a class="btn btn-ghost" href="/comparar">Volver a elegir</a>
+    {% if result_url and not pending %}<a class="btn" href="{{ result_url }}">{{ ui.icon("compare", "icon-sm") }} Ver comparación</a>
+    {% elif result_url %}<a class="btn btn-ghost" href="{{ result_url }}">Ver con los sitios listos</a>
+    {% elif not pending %}<p class="small">No hay suficientes sitios analizados para comparar (se necesitan 2).</p>{% endif %}
+  </div>
+</section>
+{% endautoescape %}{% endblock %}

@@ -1,0 +1,193 @@
+{% extends "base.html.jinja2" %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}Cambios entre versiones de {{ host }} — IDATA Sentinel{% endblock %}
+{% block crumbs %}<li><a href="/">Panel principal</a></li><li><a href="/objetivo?target={{ target | urlencode }}">{{ host }}</a></li><li><a href="/objetivo/historial?target={{ target | urlencode }}">Historial</a></li><li aria-current="page">Comparar versiones</li>{% endblock %}
+
+{% block content %}{% autoescape true %}
+{% set o, nw = cmp.older, cmp.newer %}
+{% set d = cmp.score_delta %}
+{% set q = "target=" ~ (target | urlencode) %}
+
+{% macro ptitle(f) -%}
+  {%- set p = cmp.plain.get(f.id, f.title) -%}
+  <span class="cell-main">{{ p }}</span>{% if p != f.title %}<span class="cell-sub tech-name">{{ f.title }}</span>{% endif %}
+{%- endmacro %}
+
+<div class="hist">
+<header class="page-head">
+  <div class="page-head-main">
+    <div class="eyebrow">Comparación de inspecciones · {{ host }}</div>
+    <h1 class="page-title">Versión {{ number[o.id] }} → versión {{ number[nw.id] }}</h1>
+    <p class="page-sub">Del {{ older_human }} al {{ newer_human }}.{% if steps %} Incluye {{ selected | length }} versiones seleccionadas: abajo se muestra cada tramo.{% endif %}</p>
+  </div>
+  <div class="page-head-actions">
+    <form method="get" action="/objetivo/versiones" class="version-compare-form">
+      <input type="hidden" name="target" value="{{ target }}">
+      <label>Desde <select name="desde">{% for v in versions | reverse %}<option value="{{ v.id }}" {% if v.id == o.id %}selected{% endif %}>v{{ v.number }} · {{ v.scanned_at[:10] }}</option>{% endfor %}</select></label>
+      <label>Hasta <select name="hasta">{% for v in versions | reverse %}<option value="{{ v.id }}" {% if v.id == nw.id %}selected{% endif %}>v{{ v.number }} · {{ v.scanned_at[:10] }}</option>{% endfor %}</select></label>
+      <button class="btn btn-sm" type="submit">Comparar</button>
+    </form>
+  </div>
+</header>
+
+{% if cmp.blocked %}
+  <div class="alert" data-tone="critical">{{ ui.icon("alert") }}
+    <div><strong>Una de las inspecciones fue bloqueada por una protección anti-bot.</strong>
+      <p>Sus resultados no describen el sitio real. Los problemas que «desaparecen» se muestran como no observados, no como solucionados.</p></div></div>
+{% endif %}
+{% if not cmp.same_scope %}
+  <div class="alert" data-tone="warn">{{ ui.icon("alert") }}
+    <div><strong>Las inspecciones no usaron el mismo alcance ni los mismos criterios.</strong>
+      <p>{% if o.mode != nw.mode %}Una es {{ ui.MODE_LABEL.get(o.mode, o.mode) | lower }} y la otra {{ ui.MODE_LABEL.get(nw.mode, nw.mode) | lower }}. {% endif %}
+      {% if cmp.modules_only_old %}Solo la anterior incluyó: {% for m in cmp.modules_only_old %}{{ ui.MODULE_LABEL.get(m, m) }}{% if not loop.last %}, {% endif %}{% endfor %}. {% endif %}
+      {% if cmp.modules_only_new %}Solo la nueva incluyó: {% for m in cmp.modules_only_new %}{{ ui.MODULE_LABEL.get(m, m) }}{% if not loop.last %}, {% endif %}{% endfor %}. {% endif %}
+      Parte de las diferencias puede deberse a eso y no a cambios reales del sitio.</p></div></div>
+{% endif %}
+
+{# Resumen: puntuación + clasificación con símbolos #}
+<section class="hist-summary panel" aria-labelledby="c-resumen">
+  <div class="hist-figures">
+    <div class="hist-figure">
+      <span class="hist-label">Puntuación registrada</span>
+      <span class="hist-value">{{ o.score }} → {{ nw.score }}</span>
+      <span class="score-delta" data-trend="{{ 'up' if d > 0 else ('down' if d < 0 else 'flat') }}">{% if d > 0 %}+{{ d }} pts · mejoró{% elif d < 0 %}{{ d }} pts · empeoró{% else %}Sin cambio{% endif %} · nota {{ o.grade }} → {{ nw.grade }}</span>
+    </div>
+    <div class="hist-figure">
+      <span class="hist-label">Hallazgos</span>
+      {% set dt = nw.total - o.total %}
+      <span class="hist-value">{{ o.total }} → {{ nw.total }}</span>
+      <span class="score-delta" data-trend="{{ 'down' if dt > 0 else ('up' if dt < 0 else 'flat') }}">{{ ("+" ~ dt) if dt > 0 else (dt if dt else "Sin variación") }}</span>
+    </div>
+  </div>
+  <div class="hist-recent">
+    <h2 id="c-resumen" class="hist-h3">Clasificación de los cambios</h2>
+    <ul class="change-sym">
+      <li><span class="sym" data-sym="new" aria-hidden="true">+</span><strong>{{ cmp.new | length }}</strong> nuevo(s)</li>
+      <li><span class="sym" data-sym="solved" aria-hidden="true">✓</span><strong>{{ cmp.resolved | length }}</strong> solucionado(s)</li>
+      <li><span class="sym" data-sym="pending" aria-hidden="true">?</span><strong>{{ cmp.not_observed | length }}</strong> no observado(s)</li>
+      <li><span class="sym" data-sym="same" aria-hidden="true">=</span><strong>{{ cmp.persisting | length }}</strong> persisten</li>
+      <li><span class="sym" data-sym="worse" aria-hidden="true">↑</span><strong>{{ cmp.worsened | length }}</strong> empeoraron</li>
+      <li><span class="sym" data-sym="better" aria-hidden="true">↓</span><strong>{{ cmp.improved | length }}</strong> mejoraron</li>
+    </ul>
+    <p class="small muted">Las puntuaciones son las que se registraron al momento de cada inspección; no se recalculan con tus prioridades actuales.</p>
+  </div>
+</section>
+
+{% if steps %}
+<section class="section panel hist-block" aria-labelledby="c-steps">
+  <div class="hist-block-head"><h2 id="c-steps" class="section-title">Tramo a tramo</h2>
+    <p class="section-sub">Qué cambió entre cada par de versiones seleccionadas.</p></div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th scope="col">Tramo</th><th scope="col" class="num">Puntuación</th>
+        <th scope="col" class="num" title="Nuevos">+</th><th scope="col" class="num" title="Solucionados">✓</th><th scope="col" class="num" title="No observados">?</th>
+        <th scope="col" class="num" title="Empeoraron">↑</th><th scope="col" class="num" title="Mejoraron">↓</th><th scope="col"><span class="visually-hidden">Ver</span></th></tr></thead>
+      <tbody>
+      {% for s in steps %}
+        <tr><th scope="row">v{{ s.from }} → v{{ s.to }}{% if not s.same_scope %} <span class="tag" data-tone="warn" title="Alcance distinto">alcance distinto</span>{% endif %}</th>
+          <td class="num nowrap">{{ s.score_from }} → {{ s.score_to }} <span class="score-delta small" data-trend="{{ 'up' if s.delta > 0 else ('down' if s.delta < 0 else 'flat') }}">{{ ("+" ~ s.delta) if s.delta > 0 else (s.delta if s.delta else "=") }}</span></td>
+          <td class="num">{{ s.new }}</td><td class="num">{{ s.resolved }}</td><td class="num">{{ s.not_observed }}</td>
+          <td class="num">{{ s.worsened }}</td><td class="num">{{ s.improved }}</td>
+          <td><a class="btn btn-ghost btn-sm" href="/objetivo/versiones?{{ q }}&desde={{ s.from_id }}&hasta={{ s.to_id }}">Detalle</a></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+{# Detalle de problemas, en pestañas para no amontonar listas #}
+<section class="section panel hist-block" aria-label="Detalle de los cambios">
+  <div class="tabs" role="tablist" aria-label="Detalle de los cambios" data-tabs>
+    <button type="button" class="tab" role="tab" id="tab-prob" aria-controls="panel-prob" aria-selected="true">Problemas</button>
+    <button type="button" class="tab" role="tab" id="tab-conf" aria-controls="panel-conf" aria-selected="false">Configuración <span class="count">{{ cmp.config | length }}</span></button>
+    <button type="button" class="tab" role="tab" id="tab-sev" aria-controls="panel-sev" aria-selected="false">Por severidad</button>
+  </div>
+
+  <div id="panel-prob" role="tabpanel" aria-labelledby="tab-prob" class="hist-tabpanel">
+    {% macro change_list(sym, symkey, title, items, empty, extra="") -%}
+    <div class="change-group">
+      <h3 class="hist-h3"><span class="sym" data-sym="{{ symkey }}" aria-hidden="true">{{ sym }}</span> {{ title }} <span class="muted">({{ items | length }})</span></h3>
+      {% if extra %}<p class="small muted">{{ extra }}</p>{% endif %}
+      {% if items %}<ul class="problem-list">{% for f in items %}<li>{{ ui.sev_badge(f.severity) }}<div class="problem-main">{{ ptitle(f) }}{% if f.reason %}<span class="cell-sub hist-warn">{{ f.reason }}</span>{% endif %}</div></li>{% endfor %}</ul>
+      {% else %}<p class="small muted">{{ empty }}</p>{% endif %}
+    </div>
+    {%- endmacro %}
+    {{ change_list("+", "new", "Nuevos", cmp.new, "No aparecieron problemas nuevos.") }}
+    {{ change_list("✓", "solved", "Solucionados", cmp.resolved, "Ningún problema se confirmó como solucionado entre estas versiones.", "El mismo control se ejecutó en la versión nueva y ya no detectó el problema.") }}
+    {% if cmp.not_observed %}{{ change_list("?", "pending", "No observados (pendiente de verificación)", cmp.not_observed, "", "Dejaron de aparecer, pero no se puede confirmar que estén solucionados. Vuelve a analizar con el mismo alcance para verificarlo.") }}{% endif %}
+
+    <div class="change-group">
+      <h3 class="hist-h3"><span class="sym" data-sym="worse" aria-hidden="true">↑</span> Cambios de severidad <span class="muted">({{ (cmp.worsened | length) + (cmp.improved | length) }})</span></h3>
+      {% if cmp.worsened or cmp.improved %}
+      <ul class="problem-list">
+        {% for c in cmp.worsened %}<li><span class="tag" data-tone="critical">↑ Empeoró</span><div class="problem-main">{{ ptitle(c) }}<span class="cell-sub">{{ ui.SEV_LABEL.get(c.before, c.before) }} → {{ ui.SEV_LABEL.get(c.after, c.after) }}</span></div></li>{% endfor %}
+        {% for c in cmp.improved %}<li><span class="tag" data-tone="good">↓ Mejoró</span><div class="problem-main">{{ ptitle(c) }}<span class="cell-sub">{{ ui.SEV_LABEL.get(c.before, c.before) }} → {{ ui.SEV_LABEL.get(c.after, c.after) }}</span></div></li>{% endfor %}
+      </ul>
+      {% else %}<p class="small muted">Ningún problema cambió de severidad.</p>{% endif %}
+    </div>
+
+    <details class="change-group">
+      <summary class="hist-h3"><span class="sym" data-sym="same" aria-hidden="true">=</span> Persisten <span class="muted">({{ cmp.persisting | length }})</span></summary>
+      {% if cmp.persisting %}<ul class="problem-list">{% for f in cmp.persisting %}<li>{{ ui.sev_badge(f.severity) }}<div class="problem-main">{{ ptitle(f) }}</div></li>{% endfor %}</ul>
+      {% else %}<p class="small muted">Ningún problema se mantiene entre estas versiones.</p>{% endif %}
+    </details>
+  </div>
+
+  <div id="panel-conf" role="tabpanel" aria-labelledby="tab-conf" class="hist-tabpanel">
+    <p class="section-sub">Configuración observable registrada en cada inspección. Solo se comparan datos que ambas guardaron.</p>
+    {% if cmp.config %}
+    <div class="config-list">
+    {% for g in cmp.config %}
+      <div class="change-group">
+        <h3 class="hist-h3">{{ g.label }}</h3>
+        {% if not g.comparable %}<p class="small hist-warn">{{ ui.icon("info", "icon-sm") }} {{ g.note }}</p>
+        {% elif g.note %}<p class="small muted">{{ g.note }}</p>
+        {% else %}
+        <ul class="change-sym">
+          {% for a in g.added %}<li><span class="sym" data-sym="new" aria-label="Agregado">+</span>{{ a }}</li>{% endfor %}
+          {% for r in g.removed %}<li><span class="sym" data-sym="gone" aria-label="Ya no aparece">−</span>{{ r }} <span class="muted small">(ya no aparece)</span></li>{% endfor %}
+          {% for c in g.changed %}<li><span class="sym" data-sym="same" aria-label="Cambió">~</span>{{ c.name }}: <span class="muted">{{ c.before | truncate(80) }}</span> → {{ c.after | truncate(80) }}</li>{% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+    {% endfor %}
+    </div>
+    {% else %}<p class="small muted">Ninguna de las dos inspecciones registró datos de configuración comparables.</p>{% endif %}
+    {% if cmp.assets %}
+    <div class="change-group">
+      <h3 class="hist-h3">Subdominios y activos expuestos</h3>
+      <ul class="change-sym">
+        {% for a in cmp.assets.new_assets %}<li><span class="sym" data-sym="new" aria-label="Nuevo">+</span><code>{{ a }}</code></li>{% endfor %}
+        {% for a in cmp.assets.removed_assets %}<li><span class="sym" data-sym="gone" aria-label="Ya no aparece">−</span><code>{{ a }}</code> <span class="muted small">(ya no aparece)</span></li>{% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
+
+  <div id="panel-sev" role="tabpanel" aria-labelledby="tab-sev" class="hist-tabpanel">
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th scope="col">Severidad</th><th scope="col" class="num">Versión {{ number[o.id] }}</th><th scope="col" class="num">Versión {{ number[nw.id] }}</th><th scope="col" class="num">Cambio</th></tr></thead>
+        <tbody>
+          {% for k in ui.SEV_KEYS %}{% set dd = nw.counts[k] - o.counts[k] %}
+          <tr><th scope="row">{{ ui.sev_badge(k) }}</th><td class="num">{{ o.counts[k] }}</td><td class="num">{{ nw.counts[k] }}</td>
+            <td class="num"><span class="score-delta" data-trend="{{ 'down' if dd > 0 else ('up' if dd < 0 else 'flat') }}">{{ ("+" if dd > 0 else "") ~ dd if dd else "=" }}</span></td></tr>
+          {% endfor %}
+          <tr class="row-total"><th scope="row">Total</th><td class="num">{{ o.total }}</td><td class="num">{{ nw.total }}</td>
+            <td class="num">{{ ("+" if dt > 0 else "") ~ dt if dt else "=" }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small muted hist-note">En esta tabla, más hallazgos es peor: un aumento se marca como empeoramiento.</p>
+  </div>
+</section>
+
+<div class="hist-foot">
+  <a class="btn btn-ghost" href="/objetivo/historial?{{ q }}">{{ ui.icon("history", "icon-sm") }} Volver al historial</a>
+  <a class="btn btn-ghost" href="/objetivo?{{ q }}&version={{ o.id }}">Ver versión {{ number[o.id] }}</a>
+  <a class="btn btn-ghost" href="/objetivo?{{ q }}&version={{ nw.id }}">Ver versión {{ number[nw.id] }}</a>
+  <a class="btn btn-ghost" href="/objetivo/informe?{{ q }}&version={{ nw.id }}&historial=1">{{ ui.icon("file", "icon-sm") }} Informe con comparación</a>
+</div>
+</div>
+{% endautoescape %}{% endblock %}

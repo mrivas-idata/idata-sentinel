@@ -7,3 +7,20 @@ audit_log.json
 dist/
 *.db
 .env
+.coverage
+htmlcov/
+.claude/scheduled_tasks.lock
+
+# Salidas de escaneo y entregables generados (PDFs, JSON, dumps) — no versionar
+out/
+
+# Caché de subdominios entre corridas (artefacto local/volumen)
+subdomain_cache.json
+
+# Archivos locales con secretos o datos reales (no versionar)
+Iniciar Sentinel.bat
+*.db.respaldo-*
+*.cuentas.db
+CLAVE-CONFIGURACION-INICIAL.txt
+uv.lock.antes-actualizacion
+usuarios/

@@ -1,0 +1,520 @@
+# Presentación en lenguaje sencillo de cada tipo de hallazgo.
+#
+# Solo cambia CÓMO SE PRESENTA el hallazgo: la severidad, el estado, la
+# evidencia y el texto técnico original no se modifican y siguen visibles en
+# el detalle técnico. La clave es el identificador base del hallazgo (lo que va
+# antes de «@»); una clave terminada en «_» se aplica como prefijo.
+#
+#   title: qué se encontró, sin tecnicismos.
+#   what:  qué significa (una o dos frases).
+#   why:   por qué importa. Redactado en condicional: describe lo que la
+#          configuración PERMITE o AYUDA A EVITAR, no un ataque comprobado.
+#   tech:  nombre técnico oficial, que se muestra como dato secundario.
+
+# --- Cabeceras de seguridad -------------------------------------------------
+csp_missing:
+  title: El sitio no tiene una regla que limite desde dónde se carga su contenido
+  what: El navegador no recibe una política que controle desde qué sitios puede cargar scripts y otros recursos.
+  why: Esta regla ayuda a reducir el daño si alguien logra insertar código malicioso en la página.
+  tech: Content-Security-Policy (CSP)
+csp_unsafe:
+  title: La regla que limita el contenido de la página es demasiado permisiva
+  what: El sitio tiene una política de contenido, pero permite prácticas que le quitan buena parte de su efecto.
+  why: Una regla permisiva protege menos frente a código malicioso insertado en la página.
+  tech: Content-Security-Policy (CSP) con 'unsafe-inline' / 'unsafe-eval'
+csp_script_src_permissive:
+  title: La regla de contenido permite cargar scripts desde demasiados lugares
+  what: La política de contenido acepta scripts de orígenes muy amplios.
+  why: Mientras más fuentes se permiten, menos protege la regla frente a código no deseado.
+  tech: CSP script-src permisivo
+csp_report_only_not_enforced:
+  title: La regla de contenido solo informa, no bloquea
+  what: El sitio tiene una política de contenido en «modo reporte»; el navegador avisa de los problemas, pero no los bloquea.
+  why: Es un buen paso de prueba, pero mientras no se active no protege a los visitantes.
+  tech: Content-Security-Policy-Report-Only
+csp_missing_base_uri:
+  title: A la regla de contenido le falta una restricción recomendada
+  what: La política de contenido no limita la dirección base que pueden usar los enlaces y scripts de la página.
+  why: Sin esa restricción, un código insertado podría redirigir la carga de archivos hacia otro sitio.
+  tech: CSP sin directiva base-uri
+csp_missing_object_src:
+  title: A la regla de contenido le falta bloquear complementos antiguos
+  what: La política de contenido no restringe la carga de objetos incrustados (complementos antiguos del navegador).
+  why: Bloquearlos cierra una vía poco usada, pero conocida, para ejecutar contenido no deseado.
+  tech: CSP sin directiva object-src
+csp_no_reporting:
+  title: La regla de contenido no envía avisos cuando bloquea algo
+  what: La política de contenido no indica a dónde reportar los bloqueos.
+  why: Sin avisos, el equipo no se entera si alguien intenta cargar contenido no permitido.
+  tech: CSP sin report-uri / report-to
+hsts_missing:
+  title: El sitio no obliga a usar siempre una conexión segura
+  what: El servidor no indica al navegador que debe conectarse siempre por HTTPS.
+  why: Sin esta indicación, en redes públicas una conexión podría ser forzada a ir sin cifrar.
+  tech: HTTP Strict Transport Security (HSTS)
+hsts_weak:
+  title: La protección de conexiones seguras podría mejorarse
+  what: El sitio pide usar HTTPS, pero por un tiempo corto o sin incluir sus subdominios.
+  why: Una configuración completa mantiene la protección por más tiempo y en todo el dominio.
+  tech: HTTP Strict Transport Security (HSTS) parcial
+hsts_not_preloaded:
+  title: El sitio no está en la lista de conexión segura de los navegadores
+  what: Los navegadores no saben de antemano que este sitio debe abrirse siempre con HTTPS.
+  why: Estar en la lista protege incluso la primera visita. Es una mejora opcional.
+  tech: HSTS preload
+xfo_missing:
+  title: Otros sitios podrían mostrar esta página dentro de la suya
+  what: El sitio no impide que otra página lo incruste en un marco.
+  why: Así se puede engañar al visitante para que haga clic en algo sin darse cuenta.
+  tech: X-Frame-Options / CSP frame-ancestors (clickjacking)
+xcto_missing:
+  title: El navegador podría interpretar archivos de un tipo distinto al real
+  what: El servidor no le pide al navegador que respete el tipo declarado de cada archivo.
+  why: Esta indicación evita que un archivo se ejecute como si fuera otro tipo de contenido.
+  tech: X-Content-Type-Options nosniff
+referrer_policy_missing:
+  title: El sitio no controla qué información comparte al salir hacia otros sitios
+  what: No hay una regla que limite qué parte de la dirección visitada se envía a otros sitios.
+  why: Las direcciones pueden contener datos que no deberían compartirse con terceros.
+  tech: Referrer-Policy
+permissions_policy_missing:
+  title: El sitio no limita el uso de funciones como cámara o ubicación
+  what: No hay una regla que indique qué funciones del navegador puede usar la página o el contenido incrustado.
+  why: Limitarlas reduce lo que podría hacer un contenido externo o no deseado.
+  tech: Permissions-Policy
+coop_missing:
+  title: Falta una protección que aísla las ventanas abiertas desde el sitio
+  what: Esta configuración separa la página de otras ventanas que no pertenecen al mismo sitio.
+  why: El aislamiento dificulta que otra página interfiera con esta a través de ventanas abiertas.
+  tech: Cross-Origin-Opener-Policy (COOP)
+coop_unsafe_none:
+  title: El aislamiento de ventanas está desactivado de forma explícita
+  what: El sitio declara que no quiere aislar sus ventanas de las de otros sitios.
+  why: Sin aislamiento, otra página puede mantener una referencia a esta ventana.
+  tech: Cross-Origin-Opener-Policy unsafe-none
+corp_missing:
+  title: El sitio no indica quién puede usar sus archivos
+  what: El servidor no declara si otros sitios pueden incrustar sus imágenes, scripts u otros recursos.
+  why: Declararlo ayuda a evitar que otros sitios aprovechen o filtren esos recursos.
+  tech: Cross-Origin-Resource-Policy (CORP)
+xss_protection_legacy:
+  title: El sitio usa una protección antigua que los navegadores ya no aplican
+  what: Se envía una cabecera de filtro antiguo que los navegadores actuales ignoran.
+  why: No protege y, en navegadores antiguos, puede causar problemas. Se reemplaza por una regla de contenido.
+  tech: X-XSS-Protection
+server_version_disclosure:
+  title: El servidor muestra qué programa y versión utiliza
+  what: Las respuestas del servidor incluyen el nombre y la versión de su software.
+  why: Ese dato facilita buscar fallos conocidos de esa versión.
+  tech: Cabecera Server con versión
+powered_by_disclosure_:
+  title: El sitio muestra con qué tecnología está construido
+  what: Las respuestas indican la tecnología (y a veces la versión) usada por el sitio.
+  why: Ese dato facilita buscar fallos conocidos de esa tecnología.
+  tech: Cabecera X-Powered-By
+header_baseline_mismatch_:
+  title: Una configuración no cumple el estándar acordado con el cliente
+  what: El servidor entrega un valor distinto al que se acordó por escrito.
+  why: Es una desviación respecto de la configuración de seguridad comprometida.
+  tech: Desviación del baseline de cabeceras
+
+# --- Cookies ------------------------------------------------------------------
+cookie_insecure:
+  title: Una cookie podría enviarse por una conexión sin cifrar
+  what: La cookie no tiene la marca que obliga a enviarla solo por conexiones seguras (HTTPS).
+  why: Si se envía sin cifrar, alguien en la misma red podría leerla.
+  tech: Cookie sin atributo Secure
+cookie_no_httponly:
+  title: Una cookie puede ser leída por el código de la página
+  what: La cookie no tiene la marca que impide que los scripts de la página la lean.
+  why: Si se inserta código malicioso, podría copiar esa cookie (por ejemplo, una sesión).
+  tech: Cookie sin atributo HttpOnly
+cookie_weak_samesite:
+  title: Una cookie podría enviarse cuando otros sitios hacen peticiones
+  what: La cookie no limita bien su envío en solicitudes que se originan en otros sitios.
+  why: Limitarlo ayuda a evitar que otro sitio haga acciones en nombre del visitante.
+  tech: Cookie con SameSite débil o ausente
+cookie_prefix_host_violation:
+  title: Una cookie con nombre protegido no cumple sus propias reglas
+  what: La cookie usa un prefijo de seguridad, pero no cumple las condiciones que ese prefijo exige.
+  why: El navegador puede rechazarla o no darle la protección esperada.
+  tech: Prefijo __Host- incumplido
+cookie_prefix_secure_violation:
+  title: Una cookie con nombre protegido no cumple sus propias reglas
+  what: La cookie usa un prefijo de seguridad, pero no cumple las condiciones que ese prefijo exige.
+  why: El navegador puede rechazarla o no darle la protección esperada.
+  tech: Prefijo __Secure- incumplido
+cookie_baseline_mismatch:
+  title: Una cookie no cumple el estándar acordado con el cliente
+  what: La configuración de la cookie difiere de la acordada por escrito.
+  why: Es una desviación respecto de la configuración comprometida.
+  tech: Desviación del baseline de cookies
+
+# --- Conexión segura (certificados y cifrado) ---------------------------------
+cert_expired:
+  title: El certificado de seguridad del sitio está vencido
+  what: El documento digital que acredita la identidad del sitio ya no es válido.
+  why: Los navegadores muestran una advertencia y la conexión deja de ser confiable.
+  tech: Certificado TLS expirado
+cert_expiring_soon:
+  title: El certificado de seguridad vencerá pronto
+  what: El documento digital que acredita la identidad del sitio está cerca de su fecha de término.
+  why: Si no se renueva a tiempo, los visitantes verán una advertencia de seguridad.
+  tech: Certificado TLS próximo a expirar
+cert_hostname_mismatch:
+  title: El certificado de seguridad no corresponde a esta dirección
+  what: El certificado fue emitido para otro nombre de dominio.
+  why: Los navegadores advierten que la identidad del sitio no puede verificarse.
+  tech: Certificado TLS con nombre no coincidente
+cert_chain_untrusted:
+  title: El certificado de seguridad no es reconocido como confiable
+  what: No se pudo verificar la cadena de confianza del certificado.
+  why: Algunos navegadores o sistemas podrían rechazar la conexión o mostrar advertencias.
+  tech: Cadena de certificados no confiable
+tls_legacy_protocol:
+  title: El servidor acepta métodos de cifrado antiguos
+  what: Se permiten versiones antiguas del protocolo que protege la conexión.
+  why: Esas versiones tienen debilidades conocidas y ya no se recomiendan.
+  tech: TLS 1.0 / 1.1 habilitado
+tls_weak_cipher:
+  title: El servidor acepta un cifrado débil
+  what: Entre las opciones de cifrado que ofrece el servidor hay algunas consideradas débiles.
+  why: Un cifrado débil protege menos la información que viaja entre el visitante y el sitio.
+  tech: Suite de cifrado TLS débil
+no_https_redirect:
+  title: El sitio no lleva automáticamente a la versión segura
+  what: Quien entra por la dirección sin «https» no es redirigido a la conexión cifrada.
+  why: Parte de los visitantes podría navegar sin cifrado sin darse cuenta.
+  tech: Sin redirección HTTP → HTTPS
+redirect_downgrade_https:
+  title: Una redirección lleva de una conexión segura a una insegura
+  what: Al seguir una redirección, la navegación pasa de HTTPS a HTTP sin cifrar.
+  why: A partir de ese punto la información viaja sin protección.
+  tech: Redirección HTTPS → HTTP
+redirect_loop_detected:
+  title: Una dirección redirige en círculo
+  what: La página redirige a otra que vuelve a redirigir, sin terminar de cargar.
+  why: Los visitantes no pueden acceder al contenido de esa dirección.
+  tech: Bucle de redirecciones
+redirect_offscope_host:
+  title: El sitio redirige a otro dominio
+  what: La dirección analizada envía al visitante a un dominio distinto.
+  why: Conviene confirmar que ese destino es esperado y de confianza.
+  tech: Redirección a host fuera de alcance
+mixed_content_active:
+  title: La página segura carga código por una conexión sin cifrar
+  what: Una página con HTTPS incluye scripts u otros elementos activos que se descargan sin cifrar.
+  why: Ese código podría ser alterado en el camino; los navegadores suelen bloquearlo.
+  tech: Contenido mixto activo
+mixed_content_passive:
+  title: La página segura carga imágenes u otros archivos sin cifrar
+  what: Algunos recursos pasivos (como imágenes) se descargan por HTTP.
+  why: Pueden ser observados o reemplazados en el camino, y el navegador muestra el sitio como «no totalmente seguro».
+  tech: Contenido mixto pasivo
+form_insecure_transport:
+  title: Un formulario envía sus datos sin cifrar
+  what: Lo que se escribe en el formulario se envía por una conexión sin HTTPS.
+  why: Esos datos podrían ser leídos por alguien en la misma red.
+  tech: Formulario con action HTTP
+pii_form_insecure_transport:
+  title: Un formulario con datos personales los envía sin cifrar
+  what: Un formulario que pide datos personales los envía por una conexión sin HTTPS.
+  why: Esos datos podrían ser leídos por alguien en la misma red.
+  tech: Formulario con datos personales sobre HTTP
+asset_without_https:
+  title: Un sitio asociado al dominio funciona sin conexión segura
+  what: Uno de los subdominios encontrados responde sin HTTPS.
+  why: La información que se intercambie con él viaja sin cifrar.
+  tech: Activo sin HTTPS
+
+# --- Recursos y código de la página -------------------------------------------
+sri_missing:
+  title: Algunos archivos externos no tienen comprobación de integridad
+  what: El sitio carga archivos alojados en otros servidores sin una huella que permita verificar que no fueron modificados.
+  why: Si ese servidor externo fuera alterado, el navegador no lo detectaría.
+  tech: Subresource Integrity (SRI)
+js_library_detected:
+  title: Se identificó una biblioteca de programación usada por el sitio
+  what: La página utiliza una biblioteca conocida, cuya versión pudo identificarse.
+  why: Si la versión es antigua, podría tener fallos ya publicados.
+  tech: Biblioteca JavaScript identificada
+secret_in_javascript:
+  title: El código público de la página parece contener una clave
+  what: En un archivo visible para cualquiera se encontró un texto con forma de clave o credencial (se muestra enmascarado).
+  why: Si la clave es real y válida, otra persona podría usarla.
+  tech: Secreto expuesto en JavaScript
+source_map_exposed:
+  title: Se puede descargar el código fuente original del sitio
+  what: Hay archivos públicos que permiten reconstruir el código del sitio tal como fue escrito.
+  why: Facilita entender el funcionamiento interno del sitio y buscar fallos.
+  tech: Source map expuesto
+excessive_third_party_origins:
+  title: La página depende de muchos servicios externos
+  what: Al cargar, la página se conecta con un número alto de dominios de terceros.
+  why: Cada servicio externo hace la página más lenta y es un punto adicional a vigilar.
+  tech: Exceso de orígenes de terceros
+
+# --- Exposición de información ------------------------------------------------
+sensitive_file_exposed:
+  title: Un archivo interno se puede descargar públicamente
+  what: Se encontró accesible un archivo que normalmente no debería estar publicado.
+  why: Podría revelar configuración, datos o información útil para un atacante.
+  tech: Archivo sensible expuesto
+verbose_error_exposed:
+  title: Los mensajes de error muestran detalles internos
+  what: Cuando ocurre un error, el sitio muestra información técnica de su funcionamiento.
+  why: Esos detalles ayudan a entender cómo está construido el sitio.
+  tech: Error detallado expuesto
+metadata_exposed_generator:
+  title: El sitio muestra qué herramienta lo creó
+  what: La página indica el programa con que fue generada, a veces con su versión.
+  why: Facilita buscar fallos conocidos de esa herramienta.
+  tech: Meta generator expuesto
+metadata_exposed_xdebug:
+  title: Hay una herramienta de depuración activa
+  what: Se detectaron señales de una herramienta de desarrollo activa en el servidor.
+  why: Estas herramientas no deberían estar activas en un sitio público.
+  tech: Xdebug expuesto
+directory_listing_open:
+  title: Se puede ver la lista de archivos de una carpeta
+  what: Una carpeta del sitio muestra su contenido completo a cualquiera.
+  why: Permite descubrir archivos que no estaban pensados para ser públicos.
+  tech: Listado de directorios habilitado
+robots_exposes_sensitive:
+  title: El archivo para buscadores revela rutas internas
+  what: El archivo robots.txt menciona rutas que parecen administrativas o privadas.
+  why: Ese archivo es público, así que indica a cualquiera dónde mirar.
+  tech: robots.txt con rutas sensibles
+security_txt_missing:
+  title: El sitio no indica cómo reportarle problemas de seguridad
+  what: No existe el archivo estándar con un contacto para avisos de seguridad.
+  why: Quien encuentre un problema no sabrá a quién avisar de forma responsable.
+  tech: security.txt ausente
+tech_version_disclosure:
+  title: Se puede ver la versión de un software del sitio
+  what: El sitio deja ver qué versión exacta usa de algún componente.
+  why: Facilita buscar fallos conocidos de esa versión.
+  tech: Divulgación de versión
+component_version_disclosure:
+  title: Se puede ver la versión de un componente del sitio
+  what: El sitio deja ver qué versión exacta usa de algún componente.
+  why: Facilita buscar fallos conocidos de esa versión.
+  tech: Divulgación de versión de componente
+asset_tech_version_disclosure:
+  title: Un sitio asociado muestra la versión de su software
+  what: Uno de los subdominios encontrados deja ver qué versión de software usa.
+  why: Facilita buscar fallos conocidos de esa versión.
+  tech: Divulgación de versión en activo
+internal_service_name_leaked:
+  title: Se ven nombres de servicios internos
+  what: Aparecen nombres de sistemas o servicios que parecen de uso interno.
+  why: Revelan cómo está organizada la infraestructura.
+  tech: Nombre de servicio interno expuesto
+non_production_asset_exposed:
+  title: Hay un entorno de pruebas accesible desde Internet
+  what: Se encontró un subdominio que parece de desarrollo o pruebas y está publicado.
+  why: Estos entornos suelen tener menos protección que el sitio principal.
+  tech: Activo no productivo expuesto
+origin_ip_leak:
+  title: Se puede llegar al servidor saltándose su protección
+  what: Se encontró la dirección directa del servidor que está detrás del servicio de protección.
+  why: Quien la conozca podría evitar los filtros que protegen el sitio.
+  tech: Fuga de IP de origen (bypass de CDN/WAF)
+subdomain_takeover_risk:
+  title: Un subdominio podría ser tomado por terceros
+  what: Un subdominio apunta a un servicio externo que ya no parece estar en uso.
+  why: Otra persona podría registrar ese servicio y publicar contenido bajo el dominio.
+  tech: Riesgo de subdomain takeover
+
+# --- Acceso y métodos -------------------------------------------------------------
+sensitive_endpoint_no_auth:
+  title: Una sección sensible no pide iniciar sesión
+  what: Una ruta que parece administrativa o privada responde sin pedir credenciales.
+  why: Si contiene información o funciones internas, cualquiera podría acceder.
+  tech: Endpoint sensible sin autenticación
+http_trace_enabled:
+  title: El servidor tiene activada una función de diagnóstico innecesaria
+  what: El servidor responde a un tipo de petición de diagnóstico (TRACE).
+  why: No se necesita en un sitio público y se ha usado en ataques antiguos.
+  tech: Método HTTP TRACE habilitado
+http_write_methods_advertised:
+  title: El servidor anuncia que acepta modificar archivos
+  what: El servidor declara permitir tipos de petición que sirven para subir o borrar contenido.
+  why: Si realmente los acepta sin control, alguien podría alterar el sitio.
+  tech: Métodos PUT / DELETE anunciados
+methods_baseline_mismatch:
+  title: Los tipos de petición permitidos no cumplen el estándar acordado
+  what: El servidor acepta métodos distintos de los acordados por escrito.
+  why: Es una desviación respecto de la configuración comprometida.
+  tech: Desviación del baseline de métodos HTTP
+cors_wildcard_origin:
+  title: Cualquier sitio puede leer las respuestas de este servidor
+  what: El servidor permite que páginas de cualquier dominio lean sus respuestas desde el navegador.
+  why: Si esas respuestas contienen datos privados, otros sitios podrían obtenerlos.
+  tech: CORS Access-Control-Allow-Origin *
+cors_wildcard:
+  title: Cualquier sitio puede leer las respuestas de este servidor
+  what: El servidor permite que páginas de cualquier dominio lean sus respuestas desde el navegador.
+  why: Si esas respuestas contienen datos privados, otros sitios podrían obtenerlos.
+  tech: CORS Access-Control-Allow-Origin *
+cors_wildcard_with_credentials:
+  title: El servidor comparte respuestas con sesión con cualquier sitio
+  what: Se permite a cualquier dominio leer respuestas que incluyen la sesión del visitante.
+  why: Otro sitio podría leer información privada de quien esté conectado.
+  tech: CORS comodín con credenciales
+cors_reflects_arbitrary_origin:
+  title: El servidor acepta a cualquier sitio que se lo pida
+  what: El servidor autoriza a cualquier dominio que se presente, sin una lista fija.
+  why: Otro sitio podría leer respuestas que deberían ser privadas.
+  tech: CORS que refleja el origen
+cors_null_origin_allowed:
+  title: El servidor acepta peticiones de origen desconocido
+  what: Se autoriza a páginas con origen «null» (por ejemplo, archivos locales o marcos aislados).
+  why: Ese origen puede ser usado por páginas maliciosas para leer respuestas.
+  tech: CORS Access-Control-Allow-Origin null
+cors_null_origin:
+  title: El servidor acepta peticiones de origen desconocido
+  what: Se autoriza a páginas con origen «null» (por ejemplo, archivos locales o marcos aislados).
+  why: Ese origen puede ser usado por páginas maliciosas para leer respuestas.
+  tech: CORS Access-Control-Allow-Origin null
+breached_accounts_exposed:
+  title: Hay cuentas del dominio en filtraciones públicas conocidas
+  what: Direcciones del dominio aparecen en bases de datos filtradas de otros servicios (se muestran enmascaradas).
+  why: Si esas personas reutilizan contraseñas, sus cuentas podrían estar en riesgo.
+  tech: Cuentas en filtraciones (breach)
+
+# --- Correo y DNS ---------------------------------------------------------------------
+spf_missing:
+  title: El dominio no indica qué servidores pueden enviar sus correos
+  what: No existe el registro que lista los servidores autorizados a enviar correo con este dominio.
+  why: Es más fácil enviar correos falsos que parezcan venir de la organización.
+  tech: Sender Policy Framework (SPF) ausente
+spf_softfail:
+  title: La protección del correo marca, pero no rechaza, a remitentes no autorizados
+  what: La configuración indica marcar como sospechosos los correos de servidores no autorizados, en lugar de rechazarlos.
+  why: Algunos correos falsos con el nombre del dominio podrían llegar igual a la bandeja de entrada.
+  tech: Sender Policy Framework (SPF) ~all (softfail)
+spf_weak_policy:
+  title: La protección del correo es poco estricta
+  what: La configuración no pide tratar como sospechosos a los remitentes no autorizados.
+  why: Facilita que correos falsos con el nombre del dominio lleguen a destino.
+  tech: Sender Policy Framework (SPF) ?all / +all
+spf_lookup_limit:
+  title: La protección del correo es demasiado compleja y podría fallar
+  what: El registro de remitentes autorizados supera el número de consultas que admiten los servidores de correo.
+  why: Cuando se supera, la verificación puede fallar y afectar a correos legítimos.
+  tech: SPF supera 10 consultas DNS
+dmarc_missing:
+  title: El dominio no indica qué hacer con correos falsos que usen su nombre
+  what: No existe la política que dice a los servidores de correo cómo tratar mensajes que no pasan las verificaciones.
+  why: Es más fácil suplantar a la organización por correo.
+  tech: DMARC ausente
+dmarc_policy_none:
+  title: La política contra correos falsos solo observa, no actúa
+  what: El dominio tiene una política de correo, pero configurada para no bloquear ni apartar mensajes sospechosos.
+  why: Sirve para recibir informes, pero los correos falsos pueden seguir llegando.
+  tech: DMARC p=none
+dmarc_no_reporting:
+  title: La política de correo no pide informes
+  what: La política no indica a dónde enviar los informes sobre correos que usan el dominio.
+  why: La organización no sabrá si alguien intenta suplantarla.
+  tech: DMARC sin rua
+dmarc_rua_default_provider:
+  title: Los informes de seguridad del correo van a una dirección predeterminada del proveedor
+  what: Los informes sobre el uso del dominio se envían a un buzón genérico del proveedor, no a uno de la organización.
+  why: Dificulta que la organización revise directamente quién envía correos con su nombre.
+  tech: DMARC rua apuntando al proveedor
+dkim_not_found:
+  title: No se encontró la firma digital de los correos
+  what: No se halló el registro que permite verificar que los correos del dominio no fueron alterados.
+  why: Sin firma es más difícil distinguir los correos auténticos de los falsos. Puede existir con un nombre no estándar.
+  tech: DomainKeys Identified Mail (DKIM) no encontrado
+mta_sts_missing:
+  title: El dominio no exige conexiones seguras para recibir correo
+  what: No hay una política que pida a otros servidores usar siempre conexiones cifradas al enviarle correo.
+  why: Sin ella, en ciertos casos los correos podrían transmitirse sin cifrar.
+  tech: MTA-STS ausente
+tls_rpt_missing:
+  title: El dominio no recibe avisos sobre fallos al cifrar su correo
+  what: No hay un registro que indique a dónde informar problemas de cifrado en la entrega de correo.
+  why: Sin estos avisos, los problemas pueden pasar inadvertidos.
+  tech: TLS-RPT ausente
+bimi_missing:
+  title: El correo no muestra el logotipo de la organización
+  what: No hay un registro que permita mostrar el logotipo junto a los correos en algunos servicios.
+  why: Es una mejora de imagen y confianza, no un problema de seguridad.
+  tech: BIMI ausente
+caa_missing:
+  title: El dominio no limita quién puede emitir sus certificados
+  what: No hay un registro que indique qué entidades pueden emitir certificados de seguridad para el dominio.
+  why: Limitarlo reduce el riesgo de que se emita un certificado por error a otra persona.
+  tech: Registro CAA ausente
+dnssec_missing:
+  title: Las direcciones del dominio no tienen firma de autenticidad
+  what: El dominio no usa la firma que permite comprobar que sus registros de dirección no fueron falsificados.
+  why: Sin ella, en algunos casos un visitante podría ser desviado a un servidor falso.
+  tech: DNSSEC no habilitado
+
+# --- Privacidad y datos personales ----------------------------------------------------
+trackers_without_consent:
+  title: El sitio activa rastreadores antes de pedir permiso
+  what: Se cargan herramientas de seguimiento de terceros sin que el visitante haya aceptado.
+  why: Puede incumplir las reglas de consentimiento sobre datos personales.
+  tech: Rastreadores sin consentimiento previo
+third_party_cookies_on_landing:
+  title: Otros servicios dejan cookies apenas se entra al sitio
+  what: Al abrir la página se crean cookies de terceros sin una acción del visitante.
+  why: Suelen usarse para seguimiento y requieren consentimiento.
+  tech: Cookies de terceros en la carga inicial
+session_replay_active:
+  title: El sitio graba cómo navegan los visitantes
+  what: Hay una herramienta que registra clics, movimientos y lo que se escribe en la página.
+  why: Puede capturar datos personales; requiere informarlo y cuidarlo especialmente.
+  tech: Session replay activo
+international_data_transfer:
+  title: Datos de visitantes se envían a servicios fuera de Chile
+  what: La página comparte información con proveedores ubicados en otros países.
+  why: La ley exige informar y resguardar estas transferencias.
+  tech: Transferencia internacional de datos
+privacy_policy_missing:
+  title: No se encontró una política de privacidad
+  what: El sitio no muestra un documento que explique qué datos recoge y para qué.
+  why: Las personas tienen derecho a saber cómo se usan sus datos.
+  tech: Política de privacidad ausente
+pii_form_without_privacy_notice:
+  title: Un formulario pide datos personales sin explicar su uso
+  what: Hay un formulario que solicita datos personales sin enlace ni aviso de privacidad cercano.
+  why: Quien completa el formulario debería saber para qué se usarán sus datos.
+  tech: Formulario sin aviso de privacidad
+sensitive_data_collected:
+  title: El sitio pide datos personales sensibles
+  what: Algún formulario solicita datos considerados sensibles (por ejemplo, de salud).
+  why: La ley exige un cuidado y una justificación especiales para estos datos.
+  tech: Recolección de datos sensibles
+
+# --- Monitoreo ----------------------------------------------------------------------
+new_finding_since_last_scan:
+  title: Apareció un problema nuevo desde el análisis anterior
+  what: Este hallazgo no estaba en la línea base registrada.
+  why: Indica un cambio reciente en la configuración del sitio.
+  tech: Hallazgo nuevo respecto de la línea base
+finding_worsened:
+  title: Un problema empeoró desde el análisis anterior
+  what: La gravedad de este hallazgo aumentó respecto de la línea base.
+  why: Indica un cambio reciente que conviene revisar.
+  tech: Hallazgo con severidad aumentada
+risk_score_dropped:
+  title: La puntuación bajó desde el análisis anterior
+  what: El sitio obtuvo una puntuación menor que en la línea base.
+  why: Algo cambió y conviene revisar los hallazgos nuevos.
+  tech: Caída del score de riesgo
+new_assets_detected:
+  title: Aparecieron sitios nuevos asociados al dominio
+  what: Se encontraron subdominios que no estaban en la línea base.
+  why: Conviene confirmar que son conocidos y están protegidos.
+  tech: Activos nuevos detectados
+technology_changed:
+  title: Cambió la tecnología detectada en el sitio
+  what: Alguno de los componentes identificados es distinto al de la línea base.
+  why: Conviene confirmar que el cambio fue intencional.
+  tech: Cambio de tecnología

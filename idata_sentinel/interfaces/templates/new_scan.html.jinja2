@@ -1,0 +1,181 @@
+{% extends "base.html.jinja2" %}
+{% import "components.html.jinja2" as ui %}
+{% block title %}Nuevo análisis — IDATA Sentinel{% endblock %}
+{% block crumbs %}<li><a href="/">Panel principal</a></li><li aria-current="page">Nuevo análisis</li>{% endblock %}
+
+{% block content %}{% autoescape true %}
+<header class="page-head">
+  <div class="page-head-main">
+    <h1 class="page-title">Nuevo análisis</h1>
+    <p class="page-sub">Configura el diagnóstico en tres pasos. El modo pasivo solo lee información que el servidor ya publica; la auditoría exige autorización registrada del titular.</p>
+  </div>
+</header>
+
+{% if error %}
+  <div class="alert" data-tone="critical" role="alert" style="margin-bottom: 18px;">
+    {{ ui.icon("alert") }}<div><strong>No se pudo iniciar el análisis.</strong><p>{{ error }}</p></div>
+  </div>
+{% endif %}
+
+<form method="post" action="/escanear" data-scan-form id="form-analisis">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="layout-main-side">
+    <div class="panel">
+      {# Paso 1 #}
+      <section class="step">
+        <span class="step-num" aria-hidden="true">1</span>
+        <div class="step-body">
+          <h2 class="step-title">¿Qué sitio quieres analizar?</h2>
+          <p class="step-desc">Escribe la dirección completa, incluido <code>https://</code>. Prueba siempre primero contra activos propios.</p>
+          <label for="target">URL a diagnosticar</label>
+          <div class="input-icon">{{ ui.icon("globe", "icon-sm") }}
+            <input type="text" id="target" name="target" placeholder="https://ejemplo.cl" inputmode="url" autocomplete="url"
+                   value="{{ form.target or '' }}" required data-summary-source="target"></div>
+        </div>
+      </section>
+
+      {# Paso 2 #}
+      <section class="step">
+        <span class="step-num" aria-hidden="true">2</span>
+        <div class="step-body">
+          <h2 class="step-title">Tipo de análisis y módulos</h2>
+          <p class="step-desc">Elige cuánto profundiza el diagnóstico y qué áreas revisa.</p>
+          <fieldset class="choices" style="--cols: 2;">
+            <legend class="label">Tipo de análisis</legend>
+            <div class="choice">
+              <input type="radio" id="mode-passive" name="mode" value="passive" {% if form.mode != 'audit' %}checked{% endif %} data-label="Análisis pasivo">
+              <label for="mode-passive">{{ ui.icon("eye") }}<span>Prospección pasiva — sin autorización
+                <small>Solo información pública: cabeceras, certificados, DNS y el HTML que entrega el sitio.</small></span></label>
+            </div>
+            <div class="choice">
+              <input type="radio" id="mode-audit" name="mode" value="audit" {% if form.mode == 'audit' %}checked{% endif %} data-label="Auditoría autorizada">
+              <label for="mode-audit">{{ ui.icon("lock") }}<span>Auditoría — requiere autorización
+                <small>Pruebas no destructivas sobre activos con autorización escrita del titular.</small></span></label>
+            </div>
+          </fieldset>
+
+          <fieldset class="choices" style="--cols: 2; margin-top: 16px;">
+            <legend class="label">Módulos</legend>
+            <div class="choice"><input type="radio" id="mod-all" name="modules" value="all" checked data-label="Todos los módulos">
+              <label for="mod-all">{{ ui.icon("layers") }}<span>Todos los módulos<small>Vulnerabilidades, activos, datos personales y monitoreo.</small></span></label></div>
+            <div class="choice"><input type="radio" id="mod-vuln" name="modules" value="vuln" data-label="Solo vulnerabilidades">
+              <label for="mod-vuln">{{ ui.icon("shield") }}<span>Solo vulnerabilidades<small>Configuración de seguridad del sitio.</small></span></label></div>
+            <div class="choice"><input type="radio" id="mod-assets" name="modules" value="assets" data-label="Solo inventario de activos">
+              <label for="mod-assets">{{ ui.icon("grid") }}<span>Solo inventario de activos<small>Subdominios y servidores expuestos.</small></span></label></div>
+            <div class="choice"><input type="radio" id="mod-privacy" name="modules" value="privacy" data-label="Solo datos personales">
+              <label for="mod-privacy">{{ ui.icon("scale") }}<span>Solo datos personales (Ley 21.719)<small>Consentimiento, rastreadores y formularios.</small></span></label></div>
+            <div class="choice"><input type="radio" id="mod-vp" name="modules" value="vuln,privacy" data-label="Vulnerabilidades y datos personales">
+              <label for="mod-vp">{{ ui.icon("target") }}<span>Vulnerabilidades + datos personales<small>Sin inventario de activos.</small></span></label></div>
+          </fieldset>
+
+          <div style="margin-top: 16px; max-width: 280px;">
+            <label for="rate_limit">Segundos entre peticiones</label>
+            <input type="text" id="rate_limit" name="rate_limit" value="2.0" inputmode="decimal" aria-describedby="rate-hint">
+            <p class="hint" id="rate-hint">Mínimo 2 s en modo pasivo, según la política de uso responsable de la red.</p>
+          </div>
+        </div>
+      </section>
+
+      {# Paso 3 #}
+      <section class="step" data-audit-step>
+        <span class="step-num" aria-hidden="true">3</span>
+        <div class="step-body">
+          <h2 class="step-title">Autorización (solo auditoría)</h2>
+          <p class="step-desc" data-audit-note>Este paso solo es obligatorio si eliges «Auditoría». En el análisis pasivo puedes omitirlo.</p>
+          <div class="grid grid-2">
+            <div>
+              <label for="authorized_by">Quién autoriza — nombre y cargo</label>
+              <input type="text" id="authorized_by" name="authorized_by" placeholder="Ana Pérez, CISO" autocomplete="off">
+            </div>
+            <div>
+              <label for="contract">N.º de contrato u orden de compra</label>
+              <input type="text" id="contract" name="contract" placeholder="OC-2026-118" autocomplete="off">
+            </div>
+          </div>
+          <div style="margin-top: 14px;">
+            <label for="allowed_domains">Dominios en alcance</label>
+            <input type="text" id="allowed_domains" name="allowed_domains" placeholder="cliente.cl, cliente.com" aria-describedby="domains-hint">
+            <p class="hint" id="domains-hint">Separados por coma. Si lo dejas vacío, el alcance es solo la URL indicada.</p>
+          </div>
+          <label class="check" style="margin-top: 14px;">
+            <input type="checkbox" name="i_have_authorization" value="1">
+            <span>Declaro contar con autorización escrita del titular de estos activos
+              <span class="hint" style="display:block; margin-top: 2px;">Queda registrado en el registro de auditoría con fecha y responsable.</span></span>
+          </label>
+        </div>
+      </section>
+    </div>
+
+    {# Resumen lateral fijo #}
+    <aside class="sticky-side grid" style="gap: 14px;">
+      <section class="panel">
+        <div class="panel-head"><h2 class="panel-title">Resumen del análisis</h2></div>
+        <div class="panel-body">
+          <dl class="summary-list">
+            <div><dt>Sitio</dt><dd data-summary="target">{{ form.target or "Sin definir" }}</dd></div>
+            <div><dt>Tipo</dt><dd data-summary="mode">{{ "Auditoría autorizada" if form.mode == "audit" else "Análisis pasivo" }}</dd></div>
+            <div><dt>Módulos</dt><dd data-summary="modules">Todos los módulos</dd></div>
+            {% set cq = credit_quotes() %}
+            <div><dt>Costo</dt><dd data-credit-cost='{{ cq.costs | tojson }}' aria-live="polite">
+              <strong data-credit-value>{{ cq.costs[("audit" if form.mode == "audit" else "passive") ~ "|all"] }}</strong> créditos
+              {% if user %}<span class="muted small">· tienes {{ credit_balance(user.id) }}</span>{% endif %}</dd></div>
+          </dl>
+          <p class="hint small">{% if not cq.enforced %}Fase de prueba: por ahora no se descuenta del saldo.{% else %}Se cobra solo si el análisis termina bien.{% endif %}
+            {% if cq.rescan_pct %}Si el sitio ya fue analizado, tiene {{ cq.rescan_pct }} % de descuento.{% endif %}</p>
+          <label class="check" style="margin-top: 16px; font-size: 13px;">
+            <input type="checkbox" name="record" value="1" checked>
+            <span>Guardar el resultado y compararlo con la línea base</span>
+          </label>
+        </div>
+        <div class="panel-foot">
+          <button class="btn btn-block" type="submit">{{ ui.icon("arrow", "icon-sm") }} Iniciar diagnóstico</button>
+          <p class="hint" style="text-align: center;">Un diagnóstico completo tarda varios minutos.</p>
+        </div>
+      </section>
+
+      <section class="panel">
+        <details class="tech" style="margin: 0; border: 0; background: transparent;">
+          <summary>{{ ui.icon("book", "icon-sm") }} Qué se ejecuta {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+          <div class="tech-body">
+            {% for m in modules_help %}<div><div class="cell-main small">{{ m.label }}</div><div class="cell-sub">{{ m.tagline }}</div></div>{% endfor %}
+            <a class="small" href="/ayuda">Ver el detalle de cada módulo →</a>
+          </div>
+        </details>
+        <details class="tech" style="margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 10px 10px; background: transparent;">
+          <summary>{{ ui.icon("shield", "icon-sm") }} Límites que nunca se cruzan {{ ui.icon("chevron", "icon-sm chev") }}</summary>
+          <div class="tech-body">
+            <ul class="bullets small">
+              <li>Sin fuerza bruta ni prueba de credenciales.</li>
+              <li>Sin explotación de vulnerabilidades: las CVE (vulnerabilidades públicas conocidas) se informan sin explotarlas.</li>
+              <li>Sin fuzzing de rutas (pruebas masivas de direcciones): solo rutas habituales o entregadas por el cliente.</li>
+              <li>Sin denegación de servicio: límite de peticiones por dominio y tope total.</li>
+              <li>Identificación honesta del navegador (User-Agent) en cada petición.</li>
+            </ul>
+          </div>
+        </details>
+      </section>
+
+      <div class="alert alert-compact" data-tone="warn">{{ ui.icon("scale") }}
+        <div>Analiza solo activos propios o con autorización expresa del titular. Hacerlo sin autorización puede tener consecuencias legales (Ley 21.459).</div></div>
+    </aside>
+  </div>
+</form>
+
+{# Confirmación antes de una auditoría (acción con implicancias legales) #}
+<dialog class="modal" data-audit-dialog aria-labelledby="dlg-title">
+  <div class="modal-head">{{ ui.icon("lock") }}<h2 id="dlg-title">Confirmar auditoría autorizada</h2></div>
+  <div class="modal-body">
+    <p class="small" style="color: var(--text-2);">Vas a ejecutar pruebas no destructivas que requieren autorización escrita del titular. Revisa los datos que quedarán registrados:</p>
+    <dl class="summary-list">
+      <div><dt>Sitio</dt><dd data-dialog="target"></dd></div>
+      <div><dt>Autoriza</dt><dd data-dialog="authorized_by"></dd></div>
+      <div><dt>Contrato u OC</dt><dd data-dialog="contract"></dd></div>
+      <div><dt>Alcance</dt><dd data-dialog="allowed_domains"></dd></div>
+    </dl>
+  </div>
+  <div class="modal-foot">
+    <button type="button" class="btn btn-ghost" data-dialog-cancel>Revisar datos</button>
+    <button type="button" class="btn" data-dialog-confirm>Confirmar e iniciar</button>
+  </div>
+</dialog>
+{% endautoescape %}{% endblock %}
