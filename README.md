@@ -221,6 +221,7 @@ de en un worker aparte.
 | `IDATA_SENTINEL_URL_PUBLICA` | No | Dirección pública (p. ej. `https://sentinel.ejemplo.cl`) para los enlaces de los correos a la administración y de restablecimiento. Sin ella, el correo indica la ruta sin enlace (nunca se usa la cabecera `Host` de quien se registra) |
 | `IDATA_SENTINEL_ENCRYPTION_KEY` | Sí | Cifra los hallazgos en reposo. Generar con `idata-sentinel keygen` |
 | `IDATA_SENTINEL_DB` | No | Ya viene en `/data/sentinel.db` desde el Dockerfile |
+| `RAILWAY_RUN_UID` | Sí, en Railway | `0`. Railway monta el volumen como root; `scripts/iniciar.sh` le da el volumen al usuario `sentinel` y ejecuta la app con ese usuario, no como root |
 | `PORT` | No | La inyecta Railway |
 
 **Una réplica, no más.** SQLite en un volumen no admite varios escritores

@@ -33,6 +33,7 @@ RUN pip install --no-cache-dir uv && uv sync --frozen --no-dev --no-install-proj
 
 # Ahora sí el código, y con él la instalación del propio paquete.
 COPY idata_sentinel ./idata_sentinel
+COPY scripts/iniciar.sh ./iniciar.sh
 RUN uv sync --frozen --no-dev
 
 ENV PATH="/app/.venv/bin:${PATH}"
@@ -47,7 +48,8 @@ RUN useradd --create-home --uid 10001 sentinel \
 USER sentinel
 
 ENV IDATA_SENTINEL_DB=/data/sentinel.db
-VOLUME ["/data"]
+# Sin instrucción VOLUME: Railway rechaza las imágenes que la usan. El volumen se
+# crea en la plataforma (o con `docker run -v`) y se monta en /data.
 
 EXPOSE 8000
 
@@ -60,4 +62,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 #
 # `serve` se niega a escuchar en 0.0.0.0 si no se declara que hay HTTPS delante:
 # IDATA_SENTINEL_HTTPS=1 es obligatorio en el despliegue (cookies Secure y HSTS).
-CMD ["sh", "-c", "idata-sentinel serve --host 0.0.0.0 --port ${PORT:-8000} --con-monitoreo"]
+CMD ["sh", "-c", "exec sh /app/iniciar.sh idata-sentinel serve --host 0.0.0.0 --port ${PORT:-8000} --con-monitoreo"]
